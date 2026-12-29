@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Monitor")]
 [assembly: AssemblyProduct("Codex Monitor for Windows")]
-[assembly: AssemblyVersion("2.9.0.0")]
+[assembly: AssemblyVersion("2.10.0.0")]
 
 namespace CodexMonitor {
     static class Program {
@@ -57,7 +57,7 @@ namespace CodexMonitor {
         }
         static void Unpack() {
             Directory.CreateDirectory(Assets);
-            foreach(string name in new[]{"monitor.cjs","metrics.cjs","usage.cjs","active-turn.cjs","session-notices.cjs","wsl-session.cjs","wsl-history.cjs","turns.cjs","storage.cjs","prices.cjs","api-prices.json","errors.cjs","panel.cjs","dashboard.html","dashboard.css",
+            foreach(string name in new[]{"monitor.cjs","metrics.cjs","usage.cjs","active-turn.cjs","session-notices.cjs","wsl-session.cjs","wsl-history.cjs","turns.cjs","storage.cjs","prices.cjs","price-parser.cjs","price-sync.cjs","api-prices.json","errors.cjs","panel.cjs","dashboard.html","dashboard.css",
                 "dashboard.js","WebView2Loader.dll","WebView2-LICENSE.txt"}) {
                 string dest=Path.Combine(Assets,name);
                 byte[] content=Resource(name);

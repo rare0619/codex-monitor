@@ -26,7 +26,17 @@ Open a new conversation and ask Codex to show the quota widget, or run `& .\buil
 
 ## What the numbers mean
 
-The ball turns orange below 20% and red below 10%. Forecasts assume the current cycle's average spending rate continues. The price table provides estimates in USD, which may differ from actual billing. Readings can be missing or stale when the local logs have no fresh quota sample.
+The ball turns orange below 20% and red below 10%. Forecasts assume the current cycle's average spending rate continues. Readings can be missing or stale when the local logs have no fresh quota sample.
+
+### API price updates
+
+The monitor checks [OpenAI's official pricing page](https://developers.openai.com/api/docs/pricing.md) for Standard, Fast, Ultrafast, Batch and Flex text token rates. It syncs once per local calendar day and catches up at the next launch if it was closed. After a failure it retries in one hour and continues using the last validated `local/official-prices.json` or the [bundled snapshot](../src/core/api-prices.json) if no valid cache exists.
+
+The dashboard's **计价和统计口径** section shows the last successful sync in local time or identifies the bundled snapshot. The `token_report` MCP tool returns `pricing.syncState` and `pricing.syncedAt` (Unix milliseconds, with `0` for bundled prices). Price changes update USD estimates for historical requests whose details are still available. Check your account's invoice for actual subscription charges.
+
+### Privacy
+
+The pricing request goes to a fixed HTTPS address and sends no login credentials, session logs or usage data. The service can still see network metadata such as your IP address.
 
 On the default profile, the collector reads local Windows sessions and sessions from supported running WSL distributions. The dashboard uses a loopback server. Reports explicitly requested through MCP are returned to the calling client. Do not share the local data folder, session titles or dashboard URLs.
 

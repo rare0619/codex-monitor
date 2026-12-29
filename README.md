@@ -68,10 +68,17 @@ codex plugin add codex-monitor@codex-monitor-local
 | 找出今天的超时记录 | `error_history` |
 | 显示、隐藏或退出监视器 | `monitor_window` |
 
+## 模型价格与费用估算
+
+监视器从 [OpenAI 官网价目表](https://developers.openai.com/api/docs/pricing.md)获取文字 Token 的 Standard、Fast、Ultrafast、Batch 和 Flex 五档价格。按电脑本地日期，每天同步成功后当天不再请求。错过更新会在下次启动时补做。同步失败后，监视器会在一小时后重试，期间沿用通过校验的 `local/official-prices.json`。没有可用缓存时使用[内置价格快照](src/core/api-prices.json)。
+
+仪表盘的「计价和统计口径」显示上次同步成功的本地时间或当前使用的快照。MCP 工具 `token_report` 返回 `pricing.syncState` 和 `pricing.syncedAt`（Unix 毫秒，`0` 表示使用内置快照）。价格变动后，保留了请求明细的历史记录会按新价重新估算。金额以美元显示，实际订阅扣费以官方账单为准。
+
 ## 数据范围与限制
 
 - 本机采集器读取 Codex 会话日志。默认配置也会合并**正在运行的 WSL 发行版**中的记录，已同步的历史会保留。周额度按账号取值，Windows 和 WSL 的百分比不会相加。
-- 周额度预测按当前周期的平均消耗速度外推。样本不足时暂停预测。模型费用按[仓库内的价格快照](src/core/api-prices.json)估算，实际账单与订阅额度请以账号显示为准。
+- 周额度预测按当前周期的平均消耗速度外推。样本不足时暂停预测。
+- 官网价目请求不携带登录凭据、日志或本机用量。服务方仍可看到 IP 地址等网络信息。
 - 程序通过本机窗口和辅助功能信息定位输入栏及回复时间戳。客户端布局变化、空间不足或无法可靠匹配会话时，行内读数可能隐藏。托盘仍可打开仪表盘。
 - 使用前请阅读[本机存储和隐私说明](docs/privacy.md)。分享截图前请遮盖会话标题和项目名称。
 

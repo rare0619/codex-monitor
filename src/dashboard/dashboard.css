@@ -622,8 +622,19 @@ summary {
   cursor: pointer;
   color: var(--text);
 }
-summary span {
+#priceBadge {
   margin-left: 10px;
+}
+#priceSync,
+#priceCount {
+  display: inline-block;
+  max-width: 100%;
+}
+#priceSync {
+  margin-right: 10px;
+}
+.pricing #explain {
+  overflow-wrap: anywhere;
 }
 .pricing a {
   color: var(--blue);
@@ -840,6 +851,10 @@ footer {
   .pricing #priceBadge {
     display: block;
     margin: 5px 0 0;
+  }
+  #priceSync {
+    display: block;
+    margin: 0 0 3px;
   }
   #log th,
   #log td {

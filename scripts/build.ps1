@@ -32,6 +32,7 @@ $resources = [ordered]@{
         'monitor.cjs', 'metrics.cjs', 'usage.cjs', 'active-turn.cjs',
         'session-notices.cjs', 'wsl-session.cjs', 'wsl-history.cjs',
         'turns.cjs', 'storage.cjs', 'prices.cjs', 'api-prices.json',
+        'price-parser.cjs', 'price-sync.cjs',
         'errors.cjs', 'panel.cjs'
     )
     'src/dashboard' = @('dashboard.html', 'dashboard.css', 'dashboard.js')

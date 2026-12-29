@@ -22,5 +22,11 @@ The WebView2 Runtime is installed separately on the user's system.
 ## Product names
 
 Codex Monitor is an independent community project. Product names and marks
-belong to their respective owners. The bundled price table is a dated
-reference for estimates. It does not represent an invoice or account balance.
+belong to their respective owners.
+
+## API pricing
+
+Text token rates come from [OpenAI's public API pricing page](https://developers.openai.com/api/docs/pricing.md).
+The monitor uses the last validated local copy or a dated bundled snapshot
+when it cannot update prices. These rates support estimates in USD. Refer
+to your provider's invoice for actual subscription charges.

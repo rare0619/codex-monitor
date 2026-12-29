@@ -143,7 +143,7 @@ function summarize({ rows, samples, marks = [], diag, normalized = false }, now 
   let cycleIndex = 0;
   for (const r of rows) {
     identify(r);
-    if (!normalized || !r.quote) r.quote = pricing.quote(r.model, r.u, r.tier);
+    const q = pricing.quoteForRow(r);
     while (cycleIndex < cycles.length && r.t >= cycles[cycleIndex].end) cycleIndex++;
     const period = cycles[cycleIndex];
     const c = period && r.t >= period.start ? period.start : 0;
@@ -182,22 +182,22 @@ function summarize({ rows, samples, marks = [], diag, normalized = false }, now 
     }
     for (let i = 0; i < 5; i++) row[5 + i] += r.u[i];
     row[10]++;
-    pricing.addQuote(row[11], r.quote, r.u[4]);
+    pricing.addQuote(row[11], q, r.u[4]);
     // Request time and model are retained independently of the enclosing turn.
     calls.push([
       r.t,
       r.key,
       ...r.u,
-      r.quote.units,
-      r.quote.tier,
+      q.units,
+      q.tier,
       m,
       p,
       s,
       r.publicAccount,
-      +r.quote.long,
-      +r.quote.assumed,
+      +q.long,
+      +q.assumed,
       r.u.write || 0,
-      r.quote.reason,
+      q.reason,
       +!!r.u.knownCache,
       c,
       r.outputMs ?? null,

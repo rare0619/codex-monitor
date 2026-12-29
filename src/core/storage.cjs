@@ -41,6 +41,13 @@ CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY, started INTEGER, last INTE
 CREATE INDEX IF NOT EXISTS turnTime ON turns(started);
 CREATE TABLE IF NOT EXISTS wsl_files(fileKey TEXT PRIMARY KEY, stamp TEXT NOT NULL, errors INTEGER NOT NULL) WITHOUT ROWID;
 `;
+function usage(r) {
+  const u = [r.input, r.cached, r.output, r.reasoning, r.total];
+  u.knownCache = !!r.cacheKnown;
+  u.write = r.writes;
+  u.retention = r.retention;
+  return u;
+}
 // Scan only newly inserted records after the initial load. Query tools read
 // inside a consistent SQLite snapshot and never keep the cursor on disk.
 function load(db, previous) {
@@ -65,10 +72,6 @@ function load(db, previous) {
       );
   }
   append('requests', rows, (r) => {
-    const u = [r.input, r.cached, r.output, r.reasoning, r.total];
-    u.knownCache = !!r.cacheKnown;
-    u.write = r.writes;
-    u.retention = r.retention;
     return {
       id: r.id,
       session: r.session,
@@ -80,7 +83,7 @@ function load(db, previous) {
       tier: r.tier,
       outputMs: r.outputMs ?? null,
       source: r.source || 'Windows',
-      u,
+      u: usage(r),
       legacy: !!r.legacy,
     };
   });
@@ -94,7 +97,7 @@ function load(db, previous) {
   return state;
 }
 function openStore(folder, home) {
-  const { quote, sheet } = require('./prices.cjs');
+  const pricing = require('./prices.cjs');
   fs.mkdirSync(folder, { recursive: true });
   const db = new DatabaseSync(path.join(folder, 'monitor.sqlite'));
   db.exec(
@@ -177,9 +180,22 @@ function openStore(folder, home) {
   let lastBatch,
     previousTurns = new Map();
   function ingest(batch) {
+    const { quote, sheet, revision } = pricing;
     let changed = false,
       reload = false;
     tx(() => {
+      if (get('priceRevision') !== revision) {
+        // Stream the old counters without rebuilding events, quota or the WSL index.
+        const rows = db.prepare(
+          'SELECT rowid,model,tier,input,cached,output,reasoning,total,cacheKnown,writes,retention FROM requests ORDER BY rowid',
+        );
+        const price = db.prepare('UPDATE requests SET costUnits=?,priceDate=? WHERE rowid=?');
+        for (const r of rows.iterate())
+          price.run(quote(r.model, usage(r), r.tier).units, sheet.asOf, r.rowid);
+        set.run('priceRevision', revision);
+        changed = true;
+      }
+      if (get('priceDate') !== sheet.asOf) set.run('priceDate', sheet.asOf);
       const pending = [];
       for (const r of batch.rows)
         if (!processed.has(r)) {
@@ -237,11 +253,6 @@ function openStore(folder, home) {
           changed ||= !!result.changes;
           pending.push(s);
         }
-      if (get('priceDate') !== sheet.asOf) {
-        const price = db.prepare('UPDATE requests SET costUnits=?,priceDate=? WHERE id=?');
-        for (const r of load(db).rows) price.run(quote(r.model, r.u, r.tier).units, sheet.asOf, r.id);
-        set.run('priceDate', sheet.asOf);
-      }
       for (const f of batch.index || []) check.run(f.key, f.stamp, f.errors);
       set.run('quality', JSON.stringify(batch.diag));
       set.run('lastScan', String(Date.now()));
@@ -265,7 +276,7 @@ function openStore(folder, home) {
         v.status !== old.status ||
         v.requests !== old.requests ||
         v.apiEstimateUSD !== old.apiEstimateUSD ||
-        old.priceDate !== sheet.asOf ||
+        old.priceRevision !== v.priceRevision ||
         old.session !== v.session ||
         old.project !== v.project ||
         old.cycle !== v.cycle ||

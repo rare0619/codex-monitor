@@ -1,5 +1,35 @@
 'use strict';
-const sheet = require('./api-prices.json');
+const { createHash } = require('node:crypto');
+const bundled = require('./api-prices.json');
+// Ignore the order of models, tiers and the last check time. Reprice history
+// only when the actual rates or context boundary change.
+function rateRevision({ models, shortUpTo }) {
+  const rates = Object.keys(models)
+    .sort()
+    .map((model) => [
+      model,
+      Object.keys(models[model])
+        .sort()
+        .map((tier) => [tier, models[model][tier]]),
+    ]);
+  return createHash('sha256')
+    .update(JSON.stringify([shortUpTo, rates]))
+    .digest('hex');
+}
+let sheet = { ...bundled, syncedAt: 0, syncState: 'bundled' };
+let revision = rateRevision(sheet);
+let quotes = new WeakMap();
+function setSheet(next) {
+  const nextRevision = rateRevision(next);
+  if (nextRevision !== revision) quotes = new WeakMap();
+  revision = nextRevision;
+  sheet = next;
+}
+function quoteForRow(row) {
+  // Log rows are append-only. Copies with different usage must be priced anew.
+  if (!quotes.has(row)) quotes.set(row, quote(row.model, row.u, row.tier));
+  return quotes.get(row);
+}
 // One integer unit is 1e-10 USD. Rates are dollars / million, with up to 4 decimal places.
 const SCALE = 1e10;
 const usd = (amount) => amount / SCALE;
@@ -89,4 +119,22 @@ function summary(x) {
     fastRequests: x.fast,
   };
 }
-module.exports = { sheet, SCALE, usd, quote, emptyCost, addQuote, addCosts, summary, normalizeTier };
+module.exports = {
+  get sheet() {
+    return sheet;
+  },
+  get revision() {
+    return revision;
+  },
+  rateRevision,
+  setSheet,
+  quoteForRow,
+  SCALE,
+  usd,
+  quote,
+  emptyCost,
+  addQuote,
+  addCosts,
+  summary,
+  normalizeTier,
+};

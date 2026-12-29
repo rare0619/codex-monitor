@@ -33,6 +33,8 @@ function serve() {
   // package. Load the report dependencies and card before the cache rotates.
   const { groups, ranges, report, quota, history, bounds } = require('./lib/reports.cjs');
   const { readStore } = require('./lib/storage.cjs');
+  const pricing = require('./lib/prices.cjs');
+  const { watchPrices } = require('./lib/price-sync.cjs');
   const { combine, historyReader } = require('./lib/wsl-history.cjs');
   const { pack } = require('./lib/panel.cjs');
   require('./lib/turns.cjs');
@@ -193,7 +195,15 @@ function serve() {
     },
   ];
   let snapshot, loading, expires;
+  const checkPrices =
+    profile && folder
+      ? watchPrices(folder, (sheet) => {
+          pricing.setSheet(sheet);
+          snapshot = null;
+        })
+      : null;
   async function read() {
+    checkPrices?.();
     if (snapshot && !snapshot.diag.syncing && Date.now() - snapshot.at < 15000) return snapshot;
     if (loading) return loading;
     loading = (async () => {

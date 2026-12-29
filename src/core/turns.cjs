@@ -79,7 +79,7 @@ function turnList(marks, rows, sessions, projects, projectKey, cycles, now) {
       continue;
     }
     const v = entry(r);
-    pricing.addQuote(v.fees, r.quote || pricing.quote(r.model, r.u, r.tier), r.u[4]);
+    pricing.addQuote(v.fees, pricing.quoteForRow(r), r.u[4]);
     if (r.publicAccount && r.publicAccount !== '账号未标识') v.account = r.publicAccount;
     if (!v.requests) v.source = r.source || 'Windows';
     v.models.add(r.model || '未知模型');
@@ -106,7 +106,10 @@ function turnList(marks, rows, sessions, projects, projectKey, cycles, now) {
       for (const k of ['input', 'cachedInput', 'output', 'reasoningOutput', 'total']) v[k] = null;
     if (v.cacheMissing) v.cachedInput = null;
     v.cacheHitPercent = cacheHitPercent(v.input, v.cachedInput);
-    Object.assign(v, pricing.summary(v.fees), { priceDate: pricing.sheet.asOf });
+    Object.assign(v, pricing.summary(v.fees), {
+      priceDate: pricing.sheet.asOf,
+      priceRevision: pricing.revision,
+    });
     delete v.fees;
     delete v.cacheMissing;
     while (pos < cycles.length && cycles[pos].end <= v.start) pos++;

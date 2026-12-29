@@ -124,7 +124,16 @@ function decode(raw) {
     .then(load);
 }
 function load(snapshot) {
-  if (!snapshot?.calls || db?.at === snapshot.at) return;
+  if (!snapshot?.calls) return;
+  // A price refresh can finish between two usage samples.
+  if (
+    db &&
+    db.at === snapshot.at &&
+    db.pricing.syncState === snapshot.pricing.syncState &&
+    db.pricing.syncedAt === snapshot.pricing.syncedAt &&
+    db.pricing.asOf === snapshot.pricing.asOf
+  )
+    return;
   const initial = !db;
   db = snapshot;
   const q = db.initial || {};
@@ -221,6 +230,9 @@ function load(snapshot) {
       .join(' · '),
   );
   put('updated', '更新于 ' + dt(db.at));
+  const syncLabel = priceStatus(db.pricing);
+  if ($('priceSync').textContent !== syncLabel) put('priceSync', syncLabel);
+  $('priceSync').classList.toggle('warn', db.pricing.syncState === 'failed');
   quota(initial);
   render();
 }
@@ -648,7 +660,12 @@ function overview(s) {
         '<br>' +
         (s.missing
           ? '<span class="warn">' + n(s.missing) + ' 条未计价</span>'
-          : '已计价 ' + n(s.priced) + ' 次调用'),
+          : '已计价 ' + n(s.priced) + ' 次调用') +
+        (db.pricing.syncState === 'failed'
+          ? '<br><span class="warn">同步失败，' +
+            (lastPriceSync(db.pricing) ? '沿用缓存价' : '使用内置价') +
+            '</span>'
+          : ''),
       'cost',
       trend,
     );
@@ -985,20 +1002,34 @@ function logs() {
         ' 输入列为扣除缓存读取后的 Token，输出包含推理。') +
     '</div>';
 }
+function lastPriceSync({ syncedAt, syncState }) {
+  // asOf is the price sheet date. Older snapshots have no sync timestamp.
+  return syncState !== 'bundled' && Number.isFinite(syncedAt) && syncedAt > 0 && syncedAt <= 8.64e15
+    ? date(syncedAt) + ' ' + clock(syncedAt)
+    : '';
+}
+function priceStatus(rates) {
+  const last = lastPriceSync(rates);
+  const bundled = '内置价目快照' + (rates.asOf ? ' · ' + rates.asOf : '');
+  const fallback = last ? '沿用 ' + last + ' 同步的报价' : '使用' + bundled;
+  if (rates.syncState === 'failed') return '官网价目同步失败，' + fallback;
+  if (rates.syncState === 'pending') return '正在同步官网价目，' + fallback;
+  if (!last) return bundled;
+  if (rates.syncState === 'ok') return '官网价目已同步 · ' + last;
+  return '本机缓存 · 官网价目上次同步于 ' + last;
+}
+function modelPrices(rates, name) {
+  // Match the billing lookup in prices.cjs, keeping the original model label in the table.
+  const key = String(name ?? '').replace(/-\d{4}-\d\d-\d\d$/, '');
+  return Object.hasOwn(rates.models, key) ? rates.models[key] : {};
+}
 function prices(s) {
   const rates = db.pricing;
-  put(
-    'priceBadge',
-    rates.asOf +
-      ' 官网页价 · ' +
-      n(s.priced) +
-      ' 条已计价' +
-      (s.missing ? ' · ' + n(s.missing) + ' 条未计价' : ''),
-  );
+  put('priceCount', n(s.priced) + ' 条已计价' + (s.missing ? ' · ' + n(s.missing) + ' 条未计价' : ''));
   $('explain').innerHTML =
-    '<p>以 OpenAI ' +
+    '<p>监视器运行时每天从 OpenAI 官网同步价目，同步时间按本机时区显示。本机用量按 ' +
     h(rates.asOf) +
-    ' 的 API 标价重新估算本机用量（美元）。订阅实际扣费请查看官方账单。未计入工具、区域费、税费或其他优惠。每次请求按模型和档位计算，输入超过 ' +
+    ' 的 API 标价重新估算（美元）。订阅实际扣费请查看官方账单。未计入工具、区域费、税费或其他优惠。每次请求按模型和档位计算，输入超过 ' +
     n(rates.shortUpTo) +
     ' Token 时整次切换长上下文价（适用模型）。</p>' +
     '<p>普通输入、缓存读取、缓存写入、输出分别计价。仅对日志中明确的写入量计写入价，未指定时按 30 分钟。输入含缓存，输出含推理，均不重复计算。当前筛选有 ' +
@@ -1015,7 +1046,7 @@ function prices(s) {
     '</p>';
   const models = [...new Set(visible.map((x) => x.model))];
   const rows = models.flatMap((name) =>
-    Object.entries(rates.models[name] || {})
+    Object.entries(modelPrices(rates, name))
       .filter(
         ([tier]) => tier === 'standard' || visible.some((x) => x.tier === tier && x.model === name),
       )
@@ -1301,7 +1332,7 @@ if (iframe) {
     id: 1,
     method: 'ui/initialize',
     params: {
-      appInfo: { name: 'codex-monitor', version: '2.9.0' },
+      appInfo: { name: 'codex-monitor', version: '2.10.0' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     },

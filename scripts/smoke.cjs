@@ -90,15 +90,20 @@ async function main() {
     assert.equal((await rpc('tools/list')).tools.length, 6);
     const quota = await rpc('tools/call', { name: 'quota_forecast', arguments: {} });
     assert.equal(quota.structuredContent.remainingPercent, 75);
-    assert.equal((await tool('token_report')).structuredContent.totals.total, 120);
+    const report = (await tool('token_report')).structuredContent;
+    assert.equal(report.totals.total, 120);
+    assert.equal(report.pricing.syncState, 'bundled');
+    assert.equal(report.pricing.syncedAt, 0);
     assert.equal((await tool('turn_history')).structuredContent.turns[0].status, 'completed');
     assert.equal((await tool('error_history')).structuredContent.count, 0);
     const dashboard = await tool('show_dashboard');
     const snapshot = JSON.parse(gunzipSync(Buffer.from(dashboard._meta.monitorPayload, 'base64')));
     assert.equal(snapshot.calls.length, 1);
+    assert.equal(snapshot.pricing.asOf, report.pricing.asOf);
     const [{ uri }] = (await rpc('resources/list')).resources;
     const card = (await rpc('resources/read', { uri })).contents[0];
     assert.ok(card.text.includes('quotaToggle'));
+    assert.ok(card.text.includes('priceSync'));
     console.log('PASS packaged MCP server, tools, synthetic usage and embedded dashboard');
   } finally {
     app.stdin.end();

@@ -38,6 +38,8 @@ for (const name of [
   'usage.cjs',
   'turns.cjs',
   'prices.cjs',
+  'price-parser.cjs',
+  'price-sync.cjs',
   'api-prices.json',
   'storage.cjs',
   'panel.cjs',

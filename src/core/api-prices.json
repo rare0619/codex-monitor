@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-29",
+  "asOf": "2026-12-30",
   "currency": "USD",
   "source": "https://developers.openai.com/api/docs/pricing#text-tokens",
   "unitTokens": 1000000,

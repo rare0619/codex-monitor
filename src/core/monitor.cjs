@@ -8,6 +8,8 @@ const { liveMeter } = require('./active-turn.cjs');
 const { historyReader, combine } = require('./wsl-history.cjs');
 const { openStore } = require('./storage.cjs');
 const { servePanel, pack } = require('./panel.cjs');
+const pricing = require('./prices.cjs');
+const { createPriceSync, watchPrices } = require('./price-sync.cjs');
 
 const root = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const desktop = process.argv.includes('--windows');
@@ -83,7 +85,8 @@ process.on('exit', () => {
   meter?.close();
   if (store) store.close();
 });
-let cache = new Map(),
+let pendingSheet,
+  cache = new Map(),
   lastUpdate = 0,
   day = '',
   first = true,
@@ -103,7 +106,13 @@ async function update(force) {
       if (cache.get(name) !== log) notices.observe('local', root, name, log);
     await notices.flush('local', root);
   }
-  if (local.changed || first) meter?.sample(local);
+  // Install a new snapshot only between scans, before any quotes are computed.
+  if (pendingSheet) {
+    pricing.setSheet(pendingSheet);
+    pendingSheet = null;
+    force = true;
+  }
+  if (local.changed || first || force) meter?.sample(local);
   if (
     !force &&
     !first &&
@@ -208,5 +217,11 @@ if (desktop && watch) {
   input.on('close', () => process.exit(process.exitCode || 0));
 }
 notices?.publish();
+if (watch && !dry) {
+  watchPrices(target, (sheet) => {
+    pendingSheet = sheet;
+    if (!first || busy) run(true);
+  });
+} else if (!dry) pricing.setSheet(createPriceSync(target).sheet);
 run();
 if (watch && useWsl) syncWsl();

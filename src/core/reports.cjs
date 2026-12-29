@@ -202,8 +202,10 @@ function report(db, a = {}) {
     groups: rows.length,
     rows: rows.slice(cursor, more),
     pricing: {
-      source: price.sheet.source,
-      asOf: price.sheet.asOf,
+      source: db.pricing.source,
+      asOf: db.pricing.asOf,
+      syncedAt: db.pricing.syncedAt,
+      syncState: db.pricing.syncState,
       currency: 'USD',
       basis: '官方 API 价重估，包含长上下文和 Fast 档。只累计可计价调用，属于费用估算。',
     },
@@ -259,12 +261,12 @@ function history(db, a = {}) {
       ? +list.reduce((sum, v) => sum + (v.apiEstimateUSD || 0), 0).toFixed(10)
       : null,
     unpricedRequests: list.reduce((sum, v) => sum + (v.unpricedRequests || 0), 0),
-    priceDate: price.sheet.asOf,
+    priceDate: db.pricing.asOf,
     totalKnownTokens: list.reduce((n, t) => n + (t.total || 0), 0),
     missingUsage: list.filter((t) => t.total == null).length,
     turns: list
       .slice(cursor, cursor + limit)
-      .map((v) => ({
+      .map(({ priceRevision, ...v }) => ({
         ...v,
         start: new Date(v.start).toISOString(),
         end: v.end ? new Date(v.end).toISOString() : null,

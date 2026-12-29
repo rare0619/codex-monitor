@@ -3,6 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { turnList } = require('./turns.cjs');
+const pricing = require('./prices.cjs');
 
 const { validName, validThread, wslReader } = require('./wsl-session.cjs');
 function resolveRoute(routes) {
@@ -104,6 +105,7 @@ function currentTurn(source, thread, now = Date.now()) {
 function liveMeter(home, send, read = routeReader(home), remote = wslReader()) {
   let batch,
     selected = null,
+    priceRevision = pricing.revision,
     revision = 0,
     value = null,
     sent = '',
@@ -114,7 +116,7 @@ function liveMeter(home, send, read = routeReader(home), remote = wslReader()) {
     previousLog;
   const same = (a, b) => a?.thread === b?.thread && a?.distro === b?.distro;
   function post(v) {
-    value = v ? { view: revision, ...v } : null;
+    value = v ? { ...v, view: revision } : null;
     const line = JSON.stringify(value),
       now = Date.now();
     if (line !== sent || now - last > 1300) {
@@ -127,8 +129,9 @@ function liveMeter(home, send, read = routeReader(home), remote = wslReader()) {
     if (closed) return;
     if (next) batch = next;
     const target = read(),
-      changed = !same(target, selected);
+      changed = !same(target, selected) || priceRevision !== pricing.revision;
     if (changed) {
+      priceRevision = pricing.revision;
       selected = target;
       revision++;
       due = 0;
