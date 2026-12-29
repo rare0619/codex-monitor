@@ -1,0 +1,5 @@
+build/
+dist/
+node_modules/
+src/core/api-prices.json
+src/dashboard/dashboard.html

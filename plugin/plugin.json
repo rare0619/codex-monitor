@@ -1,0 +1,36 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-monitor",
+  "version": "2.9.0",
+  "description": "合并 Windows 和 WSL 的本机用量，查看周额度、Token、API 估算费用、逐轮事件和脱敏错误。",
+  "keywords": [
+    "codex",
+    "quota",
+    "tokens",
+    "用量",
+    "浮窗"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Codex 用量监视器",
+        "shortDescription": "白龙浮窗、会话进度、周额度及本机用量统计",
+        "longDescription": "白龙头顶为每个正在执行的桌面会话显示一个气泡，完成后保留绿钩，点击打开对应对话。浮窗不占任务栏，可从系统托盘隐藏或恢复。球心百分比与液面显示本周剩余额度，悬停查看预测、每日预算和重置时间。双击绿色速率查看右侧用量面板，自动跟随桌面主题。默认合并 Windows 和 WSL 的用量，按来源、账号、模型、项目、会话与状态筛选。本机 SQLite 存储，按官方 API 价重估。",
+        "developerName": "rare0619",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Interactive"
+        ],
+        "brandColor": "#117568",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "defaultPrompt": [
+          "看看我的周额度够不够用到重置。",
+          "在对话里展示最近 30 天的用量和估算费用。",
+          "帮我查看最近的错误记录。"
+        ]
+      }
+    }
+  }
+}

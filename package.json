@@ -1,0 +1,19 @@
+{
+  "name": "codex-monitor",
+  "version": "2.9.0",
+  "description": "A local Windows quota widget and usage dashboard for Codex Desktop, with WSL support.",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rare0619/codex-monitor.git"
+  },
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"tests/node/*.test.cjs\"",
+    "build": "pwsh -NoProfile -File scripts/build.ps1 && node scripts/package.cjs",
+    "test:windows": "pwsh -NoProfile -File scripts/test-windows.ps1 -SimulatePointer",
+    "test:package": "node scripts/smoke.cjs",
+    "install:plugin": "pwsh -NoProfile -File scripts/install.ps1"
+  }
+}

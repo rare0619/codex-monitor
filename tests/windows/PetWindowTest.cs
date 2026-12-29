@@ -1,0 +1,179 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+namespace CodexMonitor {
+    // The tests use the same native Widget and layers, with an isolated pipe and
+    // directory. They never move the physical pointer or send an input event.
+    static class Program {
+        internal static readonly string Local=Path.GetFullPath(@"build\tests\pet-window");
+        internal static readonly string Assets=Local, Dashboard=Path.Combine(Local,"dashboard.html"), Status=Path.Combine(Local,"status.json");
+        internal static readonly AutoResetEvent ExitWidget=new AutoResetEvent(false),HideWidget=new AutoResetEvent(false),ShowWidget=new AutoResetEvent(false),OpenPanel=new AutoResetEvent(false);
+        internal static byte[] Resource(string name){return File.ReadAllBytes(Path.Combine("assets",name));}
+        [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]static extern int GetWindowLongW(IntPtr h,int i);
+        [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+        static void Check(bool b,string name){if(!b)throw new Exception(name);Console.WriteLine("PASS "+name);}
+        static T Get<T>(Widget w,string field){return (T)typeof(Widget).GetField(field,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(w);}
+        static void Poll(Widget w){typeof(Widget).GetMethod("Check",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(w,null);}
+        static bool Shown(MeterLayer bubble){return bubble.Handle!=IntPtr.Zero && IsWindowVisible(bubble.Handle);}
+        static void CheckTaskbar(Widget w,string stage){
+            int ex=GetWindowLongW(w.Handle,-20);
+            Check(!w.ShowInTaskbar && (ex&0x00040080)==0x80 && Get<NotifyIcon>(w,"tray").Visible,
+                "tool window, no app window, tray stays visible "+stage);
+        }
+        static void CheckTailMotion(Widget w,ToolStripMenuItem anim,bool simulate){
+            // Isolate the free curl beyond the bottom right of the glass.
+            Point leaves=Point.Empty,enters=Point.Empty;
+            using(var art=new Crystal(w.Height,Resource(Crystal.Artwork)))
+            using(var rest=art.Frame(.61,0,0,false))
+            using(var swing=art.Frame(.61,1,0,false)){
+                for(int y=(int)Math.Ceiling(rest.Height*.84);y<rest.Height;y++)
+                    for(int x=(int)Math.Ceiling(rest.Width*.70);x<rest.Width;x++){
+                        int a=rest.GetPixel(x,y).A,b=swing.GetPixel(x,y).A;
+                        if(a>160 && b==0)leaves=new Point(w.Left+x,w.Top+y);
+                        if(a==0 && b>160)enters=new Point(w.Left+x,w.Top+y);
+                    }
+            }
+            Check(!leaves.IsEmpty && !enters.IsEmpty,"tail bitmap gains and clears pixels");
+            anim.Checked=true;
+            w.DrawPet(false,0);
+            if(!simulate)Check(w.PointsAtPet(leaves) && !w.PointsAtPet(enters),"resting tail hit and clear space");
+            w.DrawPet(false,1);
+            if(!simulate)Check(!w.PointsAtPet(leaves) && w.PointsAtPet(enters),"hit and pass-through follow swinging tail");
+            // Changing the setting forces a new frame. Keep the time at 1 so
+            // the return to the rest pose must come from the animation switch.
+            anim.Checked=false;
+            w.DrawPet(false,1);
+            if(!simulate)Check(w.PointsAtPet(leaves) && !w.PointsAtPet(enters),"animation off restores resting tail hits");
+        }
+        [STAThread]static int Main(string[] args){
+            bool simulate=Array.IndexOf(args,"--simulate-pointer")>=0;
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            const string id="44444444-1234-7890-aaaa-222222222222";
+            Check(Widget.ThreadLink(new SessionNotice{thread=id,host="local"})=="codex://threads/"+id,"Windows thread link");
+            Check(Widget.ThreadLink(new SessionNotice{thread=id,host="remote-wsl:Example-Linux"})==
+                "codex://threads/"+id+"?hostId=remote-wsl%3AExample-Linux","WSL thread link");
+            Check(Widget.ThreadLink(new SessionNotice{thread=id,host="other"})==null &&
+                Widget.ThreadLink(new SessionNotice{thread="invalid",host="local"})==null,"reject ambiguous targets");
+            Directory.CreateDirectory(Local);
+            var area=Screen.PrimaryScreen.WorkingArea;
+            var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string prefs=Path.Combine(Local,"widget.json");
+            var serializer=new JavaScriptSerializer();
+            File.WriteAllText(Status,serializer.Serialize(new {at=now,asOf=now,left=61,reset=now+86400000,state="ok",budget=61.0,emptyAt=(double?)null}));
+            File.WriteAllText(prefs,serializer.Serialize(new[]{area.Left+area.Width/3,area.Top+area.Height/2,1,1}));
+            var active=GetForegroundWindow();
+            try{
+                using(var w=new Widget(false))try{
+                    w.Show();
+                    Application.DoEvents();
+                    Poll(w);
+                    var motion=Get<System.Windows.Forms.Timer>(w,"motion");
+                    var bubble=Get<MeterLayer>(w,"bubble");
+                    int style=GetWindowLongW(w.Handle,-20);
+                    Check(w.Visible && area.Contains(w.Bounds) && motion.Enabled,"visible after legacy migration");
+                    Check((style&0x08080008)==0x08080008,"non-activating layered and pinned");
+                    CheckTaskbar(w,"after loading old taskbar preference");
+                    var current=Get<Reading>(w,"data");
+                    Check(current!=null && current.left==61,"real status format including null forecast");
+                    Check(w.Width==Crystal.WidthAt(w.Height),"sprite proportions");
+                    Func<double,double,Point> at=(x,y)=>new Point(w.Left+(int)(w.Width*x),w.Top+(int)(w.Height*y));
+                    Point point=at(.45,.65),shoe1=at(.75,.267),shoe2=at(.852,.333);
+                    Point tail=at(.85,.55),tip=at(.742,.882);
+                    Point loop=at(.707,.89),outer=at(.672,.924);
+                    Point air=at(.955,.37);
+                    Point corner=new Point(w.Left+1,w.Top+1);
+                    var anim=Get<ToolStripMenuItem>(w,"animated");
+                    anim.Checked=false;
+                    w.DrawPet(false,0);
+                    // Allow Windows to publish the new layered hit region.
+                    for(int i=0;!simulate&&i<30&&!w.PointsAtPet(point);i++){
+                        Application.DoEvents();
+                        Thread.Sleep(20);
+                    }
+                    w.DrawPet(false,0);
+                    if(simulate){
+                        Console.WriteLine("Simulated hover, no physical WindowFromPoint assertion");
+                        using(var art=new Crystal(w.Height,Resource(Crystal.Artwork)))using(var b=art.Frame(.61,0,0,false)){
+                            Check(b.GetPixel(point.X-w.Left,point.Y-w.Top).A>220,"crystal opaque");
+                            Check(b.Size==w.ClientSize,"native bitmap and window dimensions agree");
+                            Check(b.GetPixel(1,1).A==0,"clear corners");
+                            Check(b.GetPixel(shoe1.X-w.Left,shoe1.Y-w.Top).A>180 && b.GetPixel(shoe2.X-w.Left,shoe2.Y-w.Top).A>180,"two shoes");
+                            Check(b.GetPixel(tail.X-w.Left,tail.Y-w.Top).A>200,"tail base");
+                            Check(b.GetPixel(tip.X-w.Left,tip.Y-w.Top).A>90,"curled tip");
+                            Check(b.GetPixel(outer.X-w.Left,outer.Y-w.Top).A>180,"extended tail");
+                            Check(b.GetPixel(loop.X-w.Left,loop.Y-w.Top).A==0,"clear curl");
+                            Check(b.GetPixel(air.X-w.Left,air.Y-w.Top).A==0,"clear desktop at right");
+                        }
+                    }else{
+                        Check(w.PointsAtPet(point),"crystal is a hit target");
+                        Check(w.PointsAtPet(shoe1)&&w.PointsAtPet(shoe2),"both shoes are hit targets");
+                        Check(!w.PointsAtPet(corner),"transparent margin passes through");
+                        Check(w.PointsAtPet(tail),"tail is a hit target");
+                        Check(w.PointsAtPet(tip)&&w.PointsAtPet(outer),"extended tail and curled tip are hit targets");
+                        Check(!w.PointsAtPet(loop),"opening inside curl passes through");
+                        Check(!w.PointsAtPet(air),"clear edge passes through");
+                    }
+                    CheckTailMotion(w,anim,simulate);
+                    anim.Checked=true;
+                    Action inside=()=>w.DrawPet(simulate||w.PointsAtPet(point));
+                    Action outside=()=>w.DrawPet(!simulate&&w.PointsAtPet(corner));
+                    outside();Thread.Sleep(140);outside();
+                    Check(!Shown(bubble),"no text over transparent margin");
+                    inside();Thread.Sleep(215);inside();
+                    Check(Shown(bubble) && (GetWindowLongW(bubble.Handle,-20)&0x08000020)==0x08000020,"hover shows click-through speech");
+                    var currentWindow=GetForegroundWindow();
+                    Check(currentWindow!=w.Handle && currentWindow!=bubble.Handle,"neither the pet nor the bubble owns foreground focus");
+                    Check(currentWindow==active,"foreground window unchanged during test");
+                    outside();Thread.Sleep(155);outside();
+                    Check(!Shown(bubble),"leave hides speech");
+                    anim.Checked=false;inside();
+                    Check(Shown(bubble) && motion.Interval==100,"animation off, hover instant");
+                    HideWidget.Set();Poll(w);
+                    Check(!w.Visible && !motion.Enabled && !Shown(bubble),"hidden stops drawing");
+                    ShowWidget.Set();Poll(w);
+                    Check(w.Visible && motion.Enabled,"show resumes");
+                    CheckTaskbar(w,"after hide/show");
+                    var s=serializer.Deserialize<int[]>(File.ReadAllText(prefs));
+                    Check(s.Length==7&&s[3]==0&&s[4]==186&&s[5]==0&&s[6]==1,"settings remembered");
+                    var sizes=Get<ContextMenuStrip>(w,"menu").Items;
+                    foreach(ToolStripItem item in sizes)if(item.Text=="白龙大小"){
+                        var opts=((ToolStripMenuItem)item).DropDownItems;
+                        int old=w.Width;
+                        opts[0].PerformClick();outside();
+                        Check(w.Width<old && area.Contains(w.Bounds),"small");
+                        opts[2].PerformClick();outside();
+                        Check(w.Width>old && area.Contains(w.Bounds),"large");
+                    }
+                    CheckTaskbar(w,"after resize");
+                    SessionTest.Run(w,simulate);
+                    HideWidget.Set();Poll(w);
+                }finally{w.Close();}
+                using(var w=new Widget(true))try{
+                    w.Show();Application.DoEvents();
+                    Check(!w.Visible&&!Get<System.Windows.Forms.Timer>(w,"motion").Enabled,"startup respects hidden preference");
+                }finally{w.Close();}
+                return 0;
+            }catch(Exception e){Console.WriteLine(e);return 2;}
+        }
+    }
+    sealed class Collector:IDisposable{
+        internal SessionNotice[] Notices{get{return null;}}
+        internal void Acknowledge(SessionNotice item){}
+        internal bool Running{get{return true;}}
+        internal bool VisibleTab{get{return false;}}
+        internal Reading CurrentReading{get{return new Reading{received=Environment.TickCount};}}
+        internal void Theme(string t){}
+        internal void Refresh(){}
+        internal void Dashboard(bool b){}
+        public void Dispose(){}
+    }
+}
