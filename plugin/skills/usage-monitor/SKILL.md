@@ -6,6 +6,7 @@ description: 在 Codex 内查看周额度预测、Token 与 API 估算金额、�
 使用本插件的 codex_monitor 工具。按用户的请求选择入口。
 
 - 白龙头顶的会话气泡随桌面会话自动出现，同一会话只显示一条。转圈表示执行中，绿钩表示完成，红色感叹号表示失败，橙色暂停表示中断。点击气泡跳到对应的 Windows 或 WSL 对话，执行中的气泡仍保留。已结束的提醒保留到用户点击，同一会话再启动时替换为新一轮。超过一页可用箭头切换。
+- 输入栏和回复下方的「合计」包含能明确关联到主轮次的子代理请求。悬停显示每个代理的输入、输出、总 Token、缓存命中率和估算费用。同一代理多次执行会合并显示。合计速率按总输出除以主轮次耗时计算。turn_history 仍按原始轮次列出记录，不能把行内合计再次加到报表总数中。
 
 - 问“周额度够不够”时调用 quota_forecast。若当前宿主提供 get_usage_limits，先读最新账号额度，从 codex 桶的 primary 或 secondary 中选 windowDurationMins 为 10080 的窗口，仅传 usedPercent、resetsAt 两个数。不要传账号标识、会话内容、凭据或原始响应。若只有历史快照，注明采样时间。区分可用预算与按本轮均速外推的结果，过期或样本不足时不推测耗尽时刻。
 - 查明细用 token_report。默认合并 Windows 和 WSL 并跨环境去重。按来源拆分用 groupBy=source，只查其中一边可传 source=Windows 或 source=WSL。WSL 关闭后保留本机已同步的历史。自然周从周一开始，cycle 是服务端重置周期。按日看本月用量用 period=month、groupBy=day。上一个重置周期用 period=cycle、offset=1。筛选时使用报表返回的项目、会话短标识或模型名。需要更多行时使用 nextCursor。

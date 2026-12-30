@@ -34,9 +34,12 @@ namespace CodexMonitor {
             timer.Stop();host=IntPtr.Zero;bounds=Rectangle.Empty;Reset();
         }
         void Reset(){first=pressed=previousDown=entered=Hover=false;}
+        internal static bool IsOver(IntPtr window,Rectangle area,Point p){
+            return area.Contains(p) && window!=IntPtr.Zero && GetAncestor(WindowFromPoint(p),2)==window;
+        }
         void Poll(){
             var p=Cursor.Position;
-            if(!bounds.Contains(p) || host==IntPtr.Zero || GetAncestor(WindowFromPoint(p),2)!=host){Reset();return;}
+            if(!IsOver(host,bounds,p)){Reset();return;}
             // A background window can still show details under the pointer.
             // Leave activation to the app and ignore any background clicks.
             if(GetForegroundWindow()!=host){Reset();Hover=true;return;}

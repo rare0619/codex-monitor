@@ -44,7 +44,65 @@ namespace CodexMonitor {
                 }
             }
             Console.WriteLine("OK per-turn matching, ambiguous timestamps, partial pricing, 12 width/dpi cases");
+            AgentCases();
             Preview();
+        }
+        internal static AgentUsage[] Agents(){
+            return new[]{
+                new AgentUsage{label="主代理",input=92400,output=5400,cached=69300,total=97800,hit=75,usd=1.26},
+                new AgentUsage{label="diagnosis",input=18600,output=1600,cached=9300,total=20200,hit=50,usd=.37},
+                new AgentUsage{label="review",input=9000,output=3000,cached=7200,total=12000,hit=80,usd=.19}
+            };
+        }
+        static void AgentCases(){
+            var agents=Agents();
+            Check(!AgentUsage.Combined(null)&&!AgentUsage.Combined(new[]{agents[0]})&&AgentUsage.Combined(agents),"opt-in detail rows");
+            var sum=AgentUsage.Sum(agents);
+            Check(sum.total==130000 && sum.input==120000 && sum.output==10000 && sum.hit==71.5,"weighted agent totals");
+            Check(ReplyInk.Money(sum.usd,sum.missing)=="≈$1.82","sum of agent charges");
+            var unknown=Agents();
+            unknown[1].cached=null;unknown[1].usd=null;
+            var partial=AgentUsage.Sum(unknown);
+            Check(partial.hit==null && ReplyInk.Money(partial.usd,partial.missing)=="≈$1.45*","unknown cache and partial price");
+            var reply=new ReplyUsage{agents=agents,total=sum.total,hit=sum.hit,usd=sum.usd};
+            foreach(float dpi in new[]{1f,1.25f,1.5f,2f}){
+                using(var bar=InlineMeter.Paint(new Reading{turnRate=58.7},dpi,100,2,false,false,true,88,true))
+                    Check(bar.Width==(int)Math.Ceiling(100*dpi) && bar.Height==(int)Math.Ceiling(24*dpi),"no second narrow popup");
+                using(var footer=ReplyInk.Paint(reply,(int)(112*dpi),dpi,false))
+                    Check(footer!=null && footer.Width<=112*dpi,"compact combined total still has a hover target");
+                foreach(int width in new[]{320,480,800})foreach(int y in new[]{0,112,226}){
+                    var client=new Rectangle(-1920,-330,(int)(width*dpi),(int)(250*dpi));
+                    var target=new Rectangle(client.Right-(int)(122*dpi),client.Top+(int)(y*dpi),(int)(122*dpi),(int)(24*dpi));
+                    int shown=0;
+                    for(int p=0;p<18;p++){
+                        var box=AgentLayout.Place(target,client,dpi,17,p*4500);
+                        Check(client.Contains(box.area)&&!box.area.IntersectsWith(target),"table stays inside host and off target");
+                        Check(box.page==p && box.first==shown,"agent page order");
+                        shown+=box.count;
+                        if(p+1==box.pages){Check(shown==(box.summary?17:18),"all agents and summary accessible");break;}
+                    }
+                }
+            }
+            using(var canvas=new Bitmap(1280,430))
+            using(var g=Graphics.FromImage(canvas)){
+                var live=new Reading{turnRate=58.7,turnInput=sum.input,turnOutput=sum.output,turnCacheHitPercent=sum.hit,agents=agents};
+                foreach(bool dark in new[]{true,false}){
+                    var screen=dark?new Rectangle(0,0,790,430):new Rectangle(790,0,490,430);
+                    using(var bg=new SolidBrush(dark?Color.FromArgb(22,22,26):Color.FromArgb(246,247,250)))g.FillRectangle(bg,screen);
+                    using(var bar=dark?InlineMeter.Paint(live,1.5f,350,1,false,false,true,-1,true):ReplyInk.Paint(reply,460,1.5f,false)){
+                        var row=new Rectangle(new Point(screen.X+(screen.Width-bar.Width)/2,screen.Bottom-68),bar.Size);
+                        g.DrawImageUnscaled(bar,row.Location);
+                        var box=AgentLayout.Place(row,screen,1.5f,agents.Length,0);
+                        Check(box.summary && box.count==agents.Length && box.compact!=dark,"both agent table layouts");
+                        using(var bitmap=AgentTip.Paint(box,agents,dark,false)){
+                            Check(bitmap.Size==box.area.Size && bitmap.GetPixel(0,0).A==0,"transparent rounded corners");
+                            g.DrawImageUnscaled(bitmap,box.area.Location);
+                        }
+                    }
+                }
+                canvas.Save("build/tests/agent-usage.png",ImageFormat.Png);
+            }
+            Console.WriteLine("OK combined agent totals, pricing, narrow and wide layouts, pagination at four DPI scales");
         }
         static void Preview(){
             using(var canvas=new Bitmap(920,236))

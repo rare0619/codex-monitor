@@ -14,6 +14,7 @@ namespace CodexMonitor {
         readonly string settings=Path.Combine(Program.Local,"inline-meter.txt");
         readonly Func<Reading> read;
         readonly RateTarget target;
+        readonly AgentTip agentTip=new AgentTip();
         readonly ReplyFooters footers=new ReplyFooters();
         internal bool ActiveFooters=true;
         internal int AutoPalette;
@@ -98,6 +99,7 @@ namespace CodexMonitor {
         }
         internal void ResetLocation(){dx=dy=0;manual=false;ActiveBar=true;retry=0;Locked=true;Save();UpdateBar();}
         internal void HideMeter(){
+            agentTip.Clear();
             target.Hide();
             Conceal();
             previous=null;
@@ -183,24 +185,28 @@ namespace CodexMonitor {
             Point pos=area.Place(rc,new Size(w,height),saved,zoom);
             if(pos.Y<=area.EditBottom){HideMeter();Mode("hidden-edit-overlap");return;}
             int palette=theme==0?AutoPalette:theme;
-            bool expand=locked && target.Hover && width<InlineMeter.Slim;
+            bool combined=AgentUsage.Combined(v.agents);
+            bool expand=locked && target.Hover && width<InlineMeter.Slim && !combined;
             Point layer=expand?InlineMeter.DetailOrigin(pos,rc,width,zoom):pos;
             if(layer.Y<rc.Top || layer.X>pos.X)layer=pos;
             int offset=layer==pos?-1:pos.X-layer.X;
             string stamp=offset+"|"+v.prior+"|"+width+"|"+InlineMeter.Percent(v==null?null:v.turnCacheHitPercent)+"|"+
                 InlineMeter.Rate(v==null?null:v.turnRate)+"|"+InlineMeter.Count(v==null?null:v.turnInput)+"|"+
-                InlineMeter.Count(v==null?null:v.turnOutput)+"|"+palette+"|"+locked+"|"+target.Hover;
+                InlineMeter.Count(v==null?null:v.turnOutput)+"|"+palette+"|"+locked+"|"+target.Hover+"|"+combined;
             if(stamp!=previous||!visible){
-                using(var bitmap=InlineMeter.Paint(v,zoom,width,palette,!locked,v.prior,target.Hover,offset)){
+                using(var bitmap=InlineMeter.Paint(v,zoom,width,palette,!locked,v.prior,target.Hover,offset,combined)){
                     if(!Present(bitmap,layer)){HideMeter();return;}
                 }
                 previous=stamp;
             } else Move(layer);
             if(locked)target.Place(pos,width,zoom,h);
+            if(locked && visible && combined)
+                agentTip.Update(h,rc,new Rectangle(pos,new Size(w,height)),zoom,palette==1,v.agents,v.view,v.prior);
+            else agentTip.Clear();
             Mode(mode+"-"+width+(v.prior?"-previous":""));
         }
         public override void Dispose(){
-            follow.Dispose();target.Dispose();footers.Dispose();base.Dispose();
+            follow.Dispose();target.Dispose();agentTip.Dispose();footers.Dispose();base.Dispose();
         }
     }
 }

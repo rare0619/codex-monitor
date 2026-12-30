@@ -52,20 +52,62 @@ function routeReader(home) {
   };
 }
 
+function meterRows(source, thread) {
+  // A fork can replay even the parent's start and abort. Only the owner's
+  // lifecycle controls timestamps, duration, status and the active turn.
+  const own = (r) => r.thread === thread && (!r.ownerThread || r.ownerThread === thread) && r.turn;
+  const marks = source.marks.filter(own);
+  const roots = new Map(marks.map((m) => [m.turn, m]));
+  const parents = new Map();
+  for (const m of source.marks) {
+    if (m.agent && m.parent) parents.set(m.thread, m.parent);
+  }
+  function belongsToRoot(r, root) {
+    if (!r.parent) return r.session && r.session === root.session;
+    let parent = r.parent;
+    for (let i = 0; parent && i <= parents.size; i++) {
+      if (parent === thread) return true;
+      parent = parents.get(parent);
+    }
+    return false;
+  }
+  const rows = [],
+    seen = new Set();
+  function include(r) {
+    if (r.id && seen.has(r.id)) return;
+    if (r.id) seen.add(r.id);
+    rows.push(r);
+  }
+  for (const r of source.rows) {
+    if (r.agent && r.parent) parents.set(r.thread, r.parent);
+    if (!own(r)) continue;
+    roots.set(r.turn, r);
+    include(r);
+  }
+  const ownCount = rows.length;
+  if (roots.size) {
+    for (const r of source.rows) {
+      if (!r.agent || !r.thread || r.thread === thread || !r.turn) continue;
+      // Each follow-up can have a new child turn. Require an explicit link
+      // to this exact root. Shared session IDs and overlapping times alone
+      // never establish ownership.
+      const rootId = r.rootTurn || (r.parent === thread && r.parentTurn);
+      if (!rootId || rootId === r.turn) continue;
+      const root = roots.get(rootId);
+      if (!root || !belongsToRoot(r, root)) continue;
+      include({ ...r, turn: root.turn, session: root.session, key: root.key });
+    }
+  }
+  const grouped = rows.length > ownCount;
+  if (grouped) rows.sort((a, b) => a.t - b.t);
+  return { marks, rows, grouped };
+}
+
 function currentTurn(source, thread, now = Date.now()) {
   if (!source || !thread) return null;
-  // Forks and background agents can share a session_id. Match the actual thread
-  // before accumulating tokens, never a display suffix or the global last event.
-  const match = (r) => r.thread === thread && r.turn;
-  const seen = new Set();
-  const marks = source.marks.filter(match),
-    rows = source.rows.filter((r) => {
-      if (!match(r) || (r.id && seen.has(r.id))) return false;
-      if (r.id) seen.add(r.id);
-      return true;
-    });
+  const { marks, rows, grouped } = meterRows(source, thread);
   if (!marks.length && !rows.length) return null;
-  const turns = turnList(marks, rows, new Map(), new Map(), (p) => p, [], now).turns;
+  const turns = turnList(marks, rows, new Map(), new Map(), (p) => p, [], now, grouped && thread).turns;
   let v = turns[0];
   if (!v) return null;
   // Only a terminal zero-usage interruption can show a clearly marked prior
@@ -89,9 +131,11 @@ function currentTurn(source, thread, now = Date.now()) {
       hit: t.cacheHitPercent,
       usd: t.apiEstimateUSD,
       missing: t.unpricedRequests,
+      ...(t.agents && { agents: t.agents }),
     }));
   return {
     replies,
+    ...(v.agents && { agents: v.agents }),
     turnRate: v.tps,
     turnCacheHitPercent: v.cacheHitPercent,
     turnState: v.status,

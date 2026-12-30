@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Monitor")]
 [assembly: AssemblyProduct("Codex Monitor for Windows")]
-[assembly: AssemblyVersion("2.10.0.0")]
+[assembly: AssemblyVersion("2.11.0.0")]
 
 namespace CodexMonitor {
     static class Program {

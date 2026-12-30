@@ -15,7 +15,38 @@ function cacheHitPercent(input, cached) {
     ? (100 * cached) / input
     : null;
 }
-function turnList(marks, rows, sessions, projects, projectKey, cycles, now) {
+function addUsage(v, r) {
+  pricing.addQuote(v.fees, pricing.quoteForRow(r), r.u[4]);
+  if (r.u[0] > 0 && r.u.knownCache === false) v.cacheMissing = true;
+  v.input += r.u[0];
+  v.cachedInput += r.u[1];
+  v.output += r.u[2];
+  v.total += r.u[4];
+}
+function agentCounters(label) {
+  return { label, input: 0, cachedInput: 0, output: 0, total: 0, fees: pricing.emptyCost() };
+}
+function breakdown(agents) {
+  const names = new Set();
+  return Array.from(agents.values(), (v) => {
+    const cached = v.cacheMissing ? null : v.cachedInput;
+    let label = v.label;
+    for (let n = 2; names.has(label); n++) label = v.label + ' ' + n;
+    names.add(label);
+    const cost = pricing.summary(v.fees);
+    return {
+      label,
+      input: v.input,
+      output: v.output,
+      cached,
+      total: v.total,
+      hit: cacheHitPercent(v.input, cached),
+      usd: cost.apiEstimateUSD,
+      missing: cost.unpricedRequests,
+    };
+  });
+}
+function turnList(marks, rows, sessions, projects, projectKey, cycles, now, mainThread) {
   const map = new Map(),
     latest = new Map();
   let missing = 0;
@@ -79,23 +110,27 @@ function turnList(marks, rows, sessions, projects, projectKey, cycles, now) {
       continue;
     }
     const v = entry(r);
-    pricing.addQuote(v.fees, pricing.quoteForRow(r), r.u[4]);
+    addUsage(v, r);
+    // Only the live meter requests a breakdown. These counters are display
+    // values, never new usage events for the database or dashboard.
+    if (mainThread) {
+      v.agents ??= new Map([[mainThread, agentCounters('主代理')]]);
+      if (!v.agents.has(r.thread)) v.agents.set(r.thread, agentCounters(r.label || '子代理'));
+      addUsage(v.agents.get(r.thread), r);
+    }
     if (r.publicAccount && r.publicAccount !== '账号未标识') v.account = r.publicAccount;
     if (!v.requests) v.source = r.source || 'Windows';
     v.models.add(r.model || '未知模型');
-    if (r.u[0] > 0 && r.u.knownCache === false) v.cacheMissing = true;
     v.requests++;
-    v.input += r.u[0];
-    v.cachedInput += r.u[1];
-    v.output += r.u[2];
     v.reasoningOutput += r.u[3];
-    v.total += r.u[4];
   }
   const recent = new Set(latest.values());
   const turns = [...map.values()].sort((a, b) => a.start - b.start);
   let pos = 0;
   for (const v of turns) {
     v.models = [...v.models];
+    if (v.agents?.size > 1) v.agents = breakdown(v.agents);
+    else if (v.agents) delete v.agents;
     if (!v.end && recent.has(v) && now - v.last < 0.5 * HOUR) v.status = 'running';
     v.success = v.status === 'completed' ? true : v.status === 'failed' ? false : null;
     if (v.end != null && v.durationMs != null && !v.started) v.start = v.end - v.durationMs;

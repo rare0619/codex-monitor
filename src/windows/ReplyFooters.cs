@@ -12,12 +12,38 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace CodexMonitor {
+    sealed class AgentUsage {
+        public string label {get;set;}
+        public long input {get;set;}
+        public long output {get;set;}
+        public long? cached {get;set;}
+        public long total {get;set;}
+        public double? hit {get;set;}
+        public double? usd {get;set;}
+        public int missing {get;set;}
+        internal static bool Combined(AgentUsage[] rows){return rows!=null && rows.Length>1;}
+        // Only the detail table needs a common summary row. The two compact
+        // readouts already receive summed values directly from the collector.
+        internal static AgentUsage Sum(AgentUsage[] rows){
+            var sum=new AgentUsage{label="合计",cached=0};
+            foreach(var row in rows){
+                sum.input+=row.input;sum.output+=row.output;sum.total+=row.total;
+                if(row.input>0)sum.cached+=row.cached;
+                if(row.usd.HasValue)sum.usd=(sum.usd??0)+row.usd;
+                sum.missing+=row.usd==null && row.total>0?Math.Max(row.missing,1):row.missing;
+            }
+            if(sum.input>0)sum.hit=100.0*sum.cached/sum.input;
+            return sum;
+        }
+    }
+
     sealed class ReplyUsage {
         public long end {get;set;}
         public long? total {get;set;}
         public double? hit {get;set;}
         public double? usd {get;set;}
         public int missing {get;set;}
+        public AgentUsage[] agents {get;set;}
         internal string Clock {get{return DateTimeOffset.FromUnixTimeMilliseconds(end).ToLocalTime().ToString("HH:mm",CultureInfo.InvariantCulture);}}
     }
 
@@ -30,9 +56,12 @@ namespace CodexMonitor {
             return x.ToString("0.##",En)+(unit==0?"":" KMBTPE"[unit].ToString());
         }
         internal static string Money(ReplyUsage v){
-            if(!v.usd.HasValue)return "未计价";
-            double usd=v.usd.Value;
-            return (usd>0 && usd<0.0001?"<$0.0001":"≈$"+usd.ToString(usd>0&&usd<0.01?"0.0000":"0.00",En))+(v.missing>0?"*":"");
+            return Money(v.usd,v.missing);
+        }
+        internal static string Money(double? amount,int missing){
+            if(!amount.HasValue)return "未计价";
+            double usd=amount.Value;
+            return (usd>0 && usd<0.0001?"<$0.0001":"≈$"+usd.ToString(usd>0&&usd<0.01?"0.0000":"0.00",En))+(missing>0?"*":"");
         }
         // A single line, with the type size and neutral ink of the time label.
         // Compact versions shorten labels before reducing the text size.
@@ -44,17 +73,22 @@ namespace CodexMonitor {
             using(var font=new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel))
             using(var family=font.FontFamily)
             using(var fmt=StringFormat.GenericTypographic){
-                for(int mode=0;mode<3;mode++){
-                    var words=new[]{Tokens(v.total)+(mode==2?"":" Token"),(mode==0?"缓存命中 ":"命中 ")+InlineMeter.Percent(v.hit),Money(v)};
-                    float size=mode==2?10.6f:11.6f;
+                bool combined=AgentUsage.Combined(v.agents);
+                for(int mode=0;mode<(combined?5:3);mode++){
+                    // Leave a hover target even when a narrow chat has room
+                    // for only the token total beside the reply timestamp.
+                    var words=mode==4?new[]{"合计 "+Tokens(v.total)+" Token"}:
+                        new[]{(combined?"合计 ":"")+Tokens(v.total)+(mode>=2?"":" Token"),
+                        (mode==0?"缓存命中 ":mode==3?"":"命中 ")+InlineMeter.Percent(v.hit),Money(v)};
+                    float size=mode>=2?10.6f:11.6f;
                     float gap=mode==0?17:mode==1?13:10;
                     float w=4;
-                    var lengths=new float[3];
-                    for(int i=0;i<3;i++)using(var shape=new GraphicsPath()){
+                    var lengths=new float[words.Length];
+                    for(int i=0;i<words.Length;i++)using(var shape=new GraphicsPath()){
                         shape.AddString(words[i],family,0,size,PointF.Empty,fmt);
                         lengths[i]=shape.GetBounds().Right+1;w+=lengths[i];
                     }
-                    int px=(int)Math.Ceiling((w+2*gap)*dpi);
+                    int px=(int)Math.Ceiling((w+(words.Length-1)*gap)*dpi);
                     if(px>space)continue;
                     var bmp=new Bitmap(px,(int)Math.Ceiling(20*dpi),PixelFormat.Format32bppPArgb);
                     using(var g=Graphics.FromImage(bmp))
@@ -63,7 +97,7 @@ namespace CodexMonitor {
                         g.PixelOffsetMode=PixelOffsetMode.HighQuality;
                         g.ScaleTransform(dpi,dpi);
                         float x=1;
-                        for(int i=0;i<3;i++){
+                        for(int i=0;i<words.Length;i++){
                             if(i>0){g.FillEllipse(separator,x+gap/2-1.15f,9,2.3f,2.3f);x+=gap;}
                             using(var shape=new GraphicsPath())
                             using(var brush=new SolidBrush(i==1&&v.hit.HasValue?cache:i==2?label:number)){
@@ -84,12 +118,153 @@ namespace CodexMonitor {
         }
     }
 
+    // Position against the actual text, inside the visible part of the host.
+    // A narrow window uses two lines per agent. Extra pages rotate so the
+    // overlay never needs click targets or interception of the scroll wheel.
+    struct AgentLayout {
+        internal Rectangle area;
+        internal float scale;
+        internal int first,count,page,pages,pitch,header;
+        internal bool compact,summary;
+        internal static AgentLayout Place(Rectangle anchor,Rectangle client,float dpi,int agents,long elapsed){
+            var a=new AgentLayout();
+            if(agents<2 || client.Width<200 || !client.IntersectsWith(anchor))return a;
+            int gap=(int)Math.Ceiling(3*dpi);
+            int up=anchor.Top-client.Top-gap,down=client.Bottom-anchor.Bottom-gap;
+            int room=Math.Max(up,down);
+            if(room<68)return a;
+            a.scale=Math.Min(dpi,Math.Min(client.Width/300f,room/88f));
+            a.compact=client.Width<500*a.scale;
+            a.pitch=a.compact?46:26;
+            a.header=a.compact?30:50;
+            int capacity=Math.Min(9,((int)Math.Floor(room/a.scale)-a.header-10)/a.pitch);
+            if(capacity<1)return a;
+            a.summary=capacity>1;
+            int perPage=a.summary?capacity-1:1;
+            int entries=agents+(a.summary?0:1);
+            a.pages=(entries+perPage-1)/perPage;
+            a.page=(int)(Math.Max(0,elapsed)/4500%a.pages);
+            a.first=a.page*perPage;
+            a.count=Math.Min(perPage,entries-a.first);
+            int width=(int)Math.Round((a.compact?300:500)*a.scale);
+            int height=(int)Math.Round((a.header+a.pitch*(a.count+(a.summary?1:0))+10)*a.scale);
+            int x=Math.Max(client.Left,Math.Min(client.Right-width,anchor.Left+(anchor.Width-width)/2));
+            int y=height<=up?anchor.Top-gap-height:anchor.Bottom+gap;
+            a.area=new Rectangle(x,y,width,height);
+            return a;
+        }
+    }
+
+    sealed class AgentTip:MeterLayer {
+        AgentUsage[] last;
+        Rectangle anchor;
+        IntPtr host;
+        long turn,started;
+        bool dark,prior;
+        AgentLayout layout;
+        internal void Clear(){Conceal();last=null;}
+        internal void Update(IntPtr window,Rectangle client,Rectangle row,float dpi,bool night,
+                             AgentUsage[] agents,long id,bool previous=false){
+            var cursor=Cursor.Position;
+            if(!AgentUsage.Combined(agents)||!RateTarget.IsOver(window,row,cursor)){
+                Clear();return;
+            }
+            var work=Screen.FromPoint(cursor).WorkingArea;
+            ShowAt(window,Rectangle.Intersect(client,work),row,dpi,night,agents,id,previous);
+        }
+        internal void ShowAt(IntPtr window,Rectangle client,Rectangle row,float dpi,bool night,
+                             AgentUsage[] agents,long id,bool previous){
+            long tick=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if(!visible||host!=window||anchor!=row||turn!=id||prior!=previous){
+                Clear();FollowWindow(window);host=window;anchor=row;turn=id;prior=previous;started=tick;
+            }
+            var next=AgentLayout.Place(row,client,dpi,agents.Length,tick-started);
+            if(next.area.IsEmpty){Clear();return;}
+            if(visible && last==agents && dark==night && layout.area==next.area && layout.page==next.page){
+                Move(next.area.Location);return;
+            }
+            using(var image=Paint(next,agents,night,previous)){
+                if(!Present(image,next.area.Location)){Clear();return;}
+            }
+            last=agents;dark=night;layout=next;
+        }
+        static void Cell(Graphics g,Font font,Brush ink,string text,float left,float right,float y,bool alignRight){
+            using(var fmt=new StringFormat{FormatFlags=StringFormatFlags.NoWrap,LineAlignment=StringAlignment.Center,
+                Trimming=StringTrimming.EllipsisCharacter,Alignment=alignRight?StringAlignment.Far:StringAlignment.Near})
+                g.DrawString(text,font,ink,new RectangleF(left,y-10,right-left,20),fmt);
+        }
+        static readonly int[] Columns={14,123,200,272,338,403,488};
+        static readonly string[] Headings={"代理","总 Token","输入","输出","命中率","估算费用"};
+        static void Cells(Graphics g,Font font,Brush text,Brush green,float y,string[] values){
+            for(int j=0;j<values.Length;j++)
+                Cell(g,font,j==4 && values[j]!="—"?green:text,values[j],Columns[j],Columns[j+1]-3,y,j!=0);
+        }
+        internal static Bitmap Paint(AgentLayout a,AgentUsage[] agents,bool dark,bool prior){
+            int factor=a.scale<1.5f?2:1;
+            int w=a.area.Width,h=a.area.Height,width=a.compact?300:500;
+            float height=h/a.scale;
+            var total=AgentUsage.Sum(agents);
+            var result=new Bitmap(w*factor,h*factor,PixelFormat.Format32bppPArgb);
+            using(var g=Graphics.FromImage(result))
+            using(var face=new Font("Microsoft YaHei UI",12,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var strong=new Font(face,FontStyle.Bold))
+            using(var small=new Font(face.FontFamily,11,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var ink=new SolidBrush(dark?Color.FromArgb(241,243,246):Color.FromArgb(35,41,50)))
+            using(var muted=new SolidBrush(dark?Color.FromArgb(179,184,197):Color.FromArgb(95,103,118)))
+            using(var green=new SolidBrush(dark?Color.FromArgb(148,214,133):Color.FromArgb(28,119,67)))
+            using(var edge=new Pen(dark?Color.FromArgb(76,78,85):Color.FromArgb(214,219,225),1))
+            using(var fill=new SolidBrush(dark?Color.FromArgb(37,38,43):Color.White))
+            using(var shape=new GraphicsPath()){
+                g.ScaleTransform(a.scale*factor,a.scale*factor);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                shape.AddArc(2,2,20,20,180,90);shape.AddArc(width-22,2,20,20,270,90);
+                shape.AddArc(width-22,height-22,20,20,0,90);shape.AddArc(2,height-22,20,20,90,90);
+                shape.CloseFigure();g.FillPath(fill,shape);g.DrawPath(edge,shape);
+                Cell(g,strong,ink,prior?"上次用量":"本轮用量",14,87,18,false);
+                string status=total.missing>0?"* 部分未计价":"";
+                if(a.pages>1)status+="   自动翻页 "+(a.page+1)+"/"+a.pages;
+                Cell(g,small,muted,status,87,width-15,18,true);
+                if(!a.compact)Cells(g,small,muted,muted,39,Headings);
+                g.DrawLine(edge,14,a.header,width-14,a.header);
+                for(int i=0;i<a.count+(a.summary?1:0);i++){
+                    bool sum=i==a.count || a.first+i==agents.Length;
+                    var v=sum?total:agents[a.first+i];
+                    float y=a.header+i*a.pitch;
+                    if(i>0 && (sum||a.compact))g.DrawLine(edge,14,y,width-14,y);
+                    var f=sum?strong:face;
+                    string name=String.IsNullOrWhiteSpace(v.label)?"子代理":v.label.Replace('\r',' ').Replace('\n',' ');
+                    string input=ReplyInk.Tokens(v.input),output=ReplyInk.Tokens(v.output),hit=InlineMeter.Percent(v.hit);
+                    string tokens=ReplyInk.Tokens(v.total),price=v.total==0&&v.usd==null?"—":ReplyInk.Money(v.usd,v.missing);
+                    if(a.compact){
+                        Cell(g,f,ink,name,14,115,y+13,false);
+                        Cell(g,f,ink,tokens+" Token",115,201,y+13,true);
+                        Cell(g,f,ink,price,201,286,y+13,true);
+                        Cell(g,small,muted,"输入 "+input,14,110,y+33,false);
+                        Cell(g,small,muted,"输出 "+output,110,202,y+33,false);
+                        Cell(g,small,v.hit.HasValue?green:muted,"命中 "+hit,202,286,y+33,true);
+                    }else Cells(g,f,ink,green,y+a.pitch/2,new[]{name,tokens,input,output,hit,price});
+                }
+            }
+            if(factor==1)return result;
+            var scaled=new Bitmap(w,h,PixelFormat.Format32bppPArgb);
+            using(result)using(var g=Graphics.FromImage(scaled)){
+                g.CompositingMode=CompositingMode.SourceCopy;
+                g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+                g.InterpolationMode=InterpolationMode.HighQualityBilinear;
+                g.DrawImage(result,0,0,w,h);
+            }
+            return scaled;
+        }
+    }
+
     static class ReplyLayout {
         internal sealed class Anchor {
             internal Rectangle area;
             internal AutomationElement element;
             internal string clock;
             internal ReplyUsage usage;
+            internal int index;
         }
         static int Mid(Rectangle r){return r.Top+r.Height/2;}
         static Rectangle Bounds(System.Windows.Rect r){
@@ -145,7 +320,9 @@ namespace CodexMonitor {
                 if(j<0)return;
                 latest[i]=j--;
             }
-            for(int i=0;i<ordered.Count;i++)if(earliest[i]==latest[i])ordered[i].usage=turns[earliest[i]];
+            for(int i=0;i<ordered.Count;i++)if(earliest[i]==latest[i]){
+                ordered[i].index=earliest[i];ordered[i].usage=turns[earliest[i]];
+            }
         }
 
         internal static readonly bool diagnostic=Environment.GetEnvironmentVariable("CODEX_MONITOR_CHECK_LAYOUT")=="1";
@@ -201,7 +378,7 @@ namespace CodexMonitor {
                 if(props.IsOffscreen)continue;
                 var r=Bounds(props.BoundingRectangle);
                 if(!InChat(r,window,slot,dpi)||AsClock(props.Name)!=a.clock)continue;
-                output.Add(new Anchor{element=a.element,clock=a.clock,usage=a.usage,area=r});
+                output.Add(new Anchor{element=a.element,clock=a.clock,usage=a.usage,area=r,index=a.index});
             }
             return output;
         }
@@ -210,22 +387,28 @@ namespace CodexMonitor {
     sealed class ReplyFooters:IDisposable {
         class Line:MeterLayer {
             internal string stamp;
-            internal void Clear(){Conceal();stamp=null;}
+            internal Rectangle bounds;
+            internal void Clear(){Conceal();stamp=null;bounds=Rectangle.Empty;}
             internal void Render(ReplyLayout.Anchor anchor,int edge,float scale,bool dark){
                 var r=anchor.area;
                 int x=r.Right+(int)Math.Round(10*scale),space=edge-x;
                 var p=new Point(x,r.Top+(r.Height-(int)Math.Ceiling(20*scale))/2);
                 var v=anchor.usage;
-                var key=v.end+"|"+v.total+"|"+v.hit+"|"+v.usd+"|"+v.missing+"|"+space+"|"+dark;
-                if(visible && key==stamp){Move(p);return;}
+                var key=v.end+"|"+v.total+"|"+v.hit+"|"+v.usd+"|"+v.missing+"|"+space+"|"+dark+"|"+AgentUsage.Combined(v.agents);
+                if(visible && key==stamp){
+                    Move(p);
+                    if(visible)bounds.Location=p;else Clear();
+                    return;
+                }
                 using(var bmp=ReplyInk.Paint(v,space,scale,dark)){
                     if(bmp==null||!Present(bmp,p)){Clear();return;}
-                    stamp=key;
+                    stamp=key;bounds=new Rectangle(p,bmp.Size);
                 }
             }
         }
         readonly Timer timer=new Timer{Interval=92};
         readonly List<Line> lines=new List<Line>();
+        readonly AgentTip details=new AgentTip();
         List<ReplyLayout.Anchor> previous=new List<ReplyLayout.Anchor>();
         IntPtr host;
         Rectangle viewport;
@@ -242,13 +425,29 @@ namespace CodexMonitor {
             if(items==null||items.Length==0){Reset();return;}
             if(view!=data.view || h!=host || viewport!=rc || palette!=theme ||
                 area.Left!=slot.Left || area.Right!=slot.Right || area.MidY!=slot.MidY ||
-                turns==null || items.Length!=turns.Length || items[items.Length-1].end!=turns[turns.Length-1].end){
+                scale!=dpi || turns==null || items.Length!=turns.Length || !SameTurns(items)){
                 Reset();host=h;viewport=rc;view=data.view;scale=dpi;palette=theme;
                 slot=area;turns=items;timer.Start();Poll();
             }else turns=items;
         }
+        bool SameTurns(ReplyUsage[] items){
+            if(items!=turns)for(int i=0;i<items.Length;i++)if(items[i].end!=turns[i].end)return false;
+            return true;
+        }
         void Clear(){
+            details.Clear();
             foreach(var line in lines)line.Clear();
+        }
+        void Hover(){
+            var p=Cursor.Position;
+            for(int i=0;i<previous.Count;i++){
+                var bounds=lines[i].bounds;
+                if(!bounds.Contains(p))continue;
+                var v=previous[i].usage;
+                details.Update(host,viewport,bounds,scale,palette==1,v.agents,v.end);
+                return;
+            }
+            details.Clear();
         }
         internal void Reset(){
             if(!timer.Enabled && host==IntPtr.Zero)return;
@@ -257,6 +456,7 @@ namespace CodexMonitor {
         void Poll(){
             if(disposed||!HostWindow.Displayable(host)){Reset();return;}
             if(previous.Count>0 && Now-lastTick>900)Clear();
+            else Hover();
             if(!scanning && Now>=scanAt)Refresh(true);
             else if(previous.Count>0 && !following)Refresh(false);
         }
@@ -274,6 +474,9 @@ namespace CodexMonitor {
                 if(discover)scanAt=Now+(result.Count==0?1150:4500);
                 else if(result.Count!=old.Count)scanAt=0;
                 else if(result.Count>0 && result[0].area.Top!=old[0].area.Top)scanAt=Math.Min(scanAt,Now+180);
+                // UIA only tracks positions. Late child events and repricing
+                // can change both totals and agent rows without a new clock.
+                foreach(var a in result)a.usage=turns[a.index];
                 previous=result;
                 while(lines.Count<result.Count)lines.Add(new Line());
                 for(int i=0;i<lines.Count;i++){
@@ -281,6 +484,7 @@ namespace CodexMonitor {
                     if(i<result.Count)lines[i].Render(result[i],Math.Min(rc.Right-6,area.Right),dpi,palette==1);
                     else lines[i].Clear();
                 }
+                Hover();
                 if(discover && ReplyLayout.diagnostic){
                     try{File.AppendAllText(Path.Combine(Program.Local,"ending-layout.txt")," drawn="+lines.Count(x=>x.stamp!=null));}
                     catch(IOException){}catch(UnauthorizedAccessException){}
@@ -294,7 +498,7 @@ namespace CodexMonitor {
             }finally{if(discover)scanning=false;else following=false;}
         }
         public void Dispose(){
-            disposed=true;Reset();timer.Dispose();foreach(var line in lines)line.Dispose();lines.Clear();
+            disposed=true;Reset();timer.Dispose();details.Dispose();foreach(var line in lines)line.Dispose();lines.Clear();
         }
     }
 }

@@ -12,6 +12,7 @@ namespace CodexMonitor {
     class Reading {
         public int view{get;set;} public bool prior{get;set;}
         public ReplyUsage[] replies{get;set;}
+        public AgentUsage[] agents{get;set;}
         public long? turnInput{get;set;} public long? turnOutput{get;set;}
         public double? turnCacheHitPercent{get;set;} public double? turnRate{get;set;}
     }
@@ -71,6 +72,7 @@ namespace CodexMonitor {
             Console.WriteLine("OK no hit window, passive single/double, outside, slow, hidden, stale manual placement");
         }
         [DllImport("user32.dll")]static extern bool IsWindowEnabled(IntPtr h);
+        [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")]static extern int GetWindowLong(IntPtr h,int n);
         [DllImport("user32.dll")]static extern IntPtr GetFocus();
         [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point pt);
@@ -105,6 +107,17 @@ namespace CodexMonitor {
                         Check(speed.Present(hover,new Point(pos.X-50,pos.Y-71)),"hover expands");
                         Check(GetFocus()==edit.Handle,"hover must not steal focus");
                         Check(WindowFromPoint(new Point(pos.X+94,pos.Y+11))==edit.Handle,"expanded surface click through");
+                    }
+                    using(var tip=new AgentTip()){
+                        var target=new Rectangle(pos.X,pos.Y+170,350,24);
+                        var client=host.RectangleToScreen(host.ClientRectangle);
+                        var rows=ReplyTest.Agents();
+                        tip.ShowAt(host.Handle,client,target,1,false,rows,42,false);
+                        Check(IsWindowVisible(tip.Handle) && !IsWindowEnabled(tip.Handle),"agent details are visible and disabled");
+                        Check((GetWindowLong(tip.Handle,-20)&0x080800a0)==0x080800a0,"agent details use a click-through tool window");
+                        Check(GetFocus()==edit.Handle && WindowFromPoint(new Point(pos.X+94,pos.Y+20))==edit.Handle,"agent details preserve input and focus");
+                        tip.Update(host.Handle,client,target,1,false,rows,42);
+                        Check(!IsWindowVisible(tip.Handle),"leaving agent row hides details");
                     }
                     for(int i=0;i<3;i++){
                         Check(speed.Present(bmp,new Point(pos.X+i,pos.Y)),"native update");

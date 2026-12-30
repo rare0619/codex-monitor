@@ -26,6 +26,8 @@ Open a new conversation and ask Codex to show the quota widget, or run `& .\buil
 
 ## What the numbers mean
 
+The reply footer and composer include subagent work linked to the same root turn. Hover over either combined reading to see each agent’s input, output, total tokens, cache hit rate and estimated cost. Large groups cycle through multiple pages. Combined speed uses the parent turn’s elapsed time. Cache hit rate uses the sum of cached reads divided by total input. Unlinked requests stay separate, and combined readings never add records to the usage ledger.
+
 The ball turns orange below 20% and red below 10%. Forecasts assume the current cycle's average spending rate continues. Readings can be missing or stale when the local logs have no fresh quota sample.
 
 ### API price updates

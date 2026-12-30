@@ -126,9 +126,9 @@ namespace CodexMonitor {
                 Text(g,digits,DetailNumber(v==null?null:v.turnOutput),197,41,13.4f,fg);
             }
         }
-        internal static Bitmap Paint(Reading v,float dpi,int width,int palette,bool moving,bool previous=false,bool hover=false,int offset=-1) {
+        internal static Bitmap Paint(Reading v,float dpi,int width,int palette,bool moving,bool previous=false,bool hover=false,int offset=-1,bool combined=false) {
             int w=(int)Math.Ceiling(width*dpi),h=(int)Math.Ceiling(Height*dpi);
-            bool expanded=width<Slim && hover && !moving && offset>=0;
+            bool expanded=width<Slim && hover && !moving && !combined && offset>=0;
             int shift=expanded?(int)Math.Ceiling(DetailsHeight*dpi):0;
             var bmp=new Bitmap(expanded?(int)Math.Ceiling(DetailsWidth*dpi):w,h+shift,PixelFormat.Format32bppPArgb);
             using(var g=Graphics.FromImage(bmp))
@@ -172,12 +172,12 @@ namespace CodexMonitor {
                     Text(g,family.FontFamily,Percent(hit),23,mid,size,muted);
                 }
                 float gauge=GaugeX(width);
-                if(previous){
+                if(previous || combined){
                     using(var tag=new Font("Microsoft YaHei UI",10,FontStyle.Regular,GraphicsUnit.Pixel)){
-                        Text(g,tag.FontFamily,"上次",icons?gauge-10:22,icons?mid:5,icons?9.5f:8.5f,muted);
+                        Text(g,tag.FontFamily,previous?"上次":"合计",icons?gauge-10:22,icons?mid:5,icons?9.5f:8.5f,muted);
                     }
                 } else if(icons)Gauge(g,gauge,mid,rate.HasValue?green:muted);
-                bool split=previous&&!icons;
+                bool split=(previous||combined)&&!icons;
                 Text(g,family.FontFamily,Rate(rate)+(icons?" tok/s":" t/s"),icons?gauge+13:5,
                     split?16.5f:mid,split?10:size,rate.HasValue?green:muted);
                 if(!full)return bmp;

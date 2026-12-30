@@ -68,7 +68,13 @@ namespace CodexMonitor {
             var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string prefs=Path.Combine(Local,"widget.json");
             var serializer=new JavaScriptSerializer();
-            File.WriteAllText(Status,serializer.Serialize(new {at=now,asOf=now,left=61,reset=now+86400000,state="ok",budget=61.0,emptyAt=(double?)null}));
+            var agents=new[]{
+                new {label="主代理",input=100,output=20,cached=(long?)75,total=120,hit=(double?)75,usd=(double?)0.01,missing=0},
+                new {label="review",input=40,output=10,cached=(long?)null,total=50,hit=(double?)null,usd=(double?)null,missing=1}
+            };
+            File.WriteAllText(Status,serializer.Serialize(new {at=now,asOf=now,left=61,reset=now+86400000,state="ok",
+                budget=61.0,emptyAt=(double?)null,agents,turnInput=140,turnOutput=30,
+                replies=new[]{new {end=now,total=170,agents}}}));
             File.WriteAllText(prefs,serializer.Serialize(new[]{area.Left+area.Width/3,area.Top+area.Height/2,1,1}));
             var active=GetForegroundWindow();
             try{
@@ -84,6 +90,10 @@ namespace CodexMonitor {
                     CheckTaskbar(w,"after loading old taskbar preference");
                     var current=Get<Reading>(w,"data");
                     Check(current!=null && current.left==61,"real status format including null forecast");
+                    Check(current.agents.Length==2 && current.agents[1].label=="review" &&
+                        current.agents[1].cached==null && current.turnInput==140 && current.turnOutput==30 &&
+                        current.replies[0].agents[0].input==100 && current.replies[0].total==170,
+                        "main and child rows deserialize beside both existing aggregate readings");
                     Check(w.Width==Crystal.WidthAt(w.Height),"sprite proportions");
                     Func<double,double,Point> at=(x,y)=>new Point(w.Left+(int)(w.Width*x),w.Top+(int)(w.Height*y));
                     Point point=at(.45,.65),shoe1=at(.75,.267),shoe2=at(.852,.333);

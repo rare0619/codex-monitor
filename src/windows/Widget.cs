@@ -11,6 +11,7 @@ namespace CodexMonitor {
         internal int received;
         public int view {get;set;}
         public ReplyUsage[] replies {get;set;}
+        public AgentUsage[] agents {get;set;}
         public bool prior {get;set;}
         public long at {get;set;}
         public long asOf {get;set;}

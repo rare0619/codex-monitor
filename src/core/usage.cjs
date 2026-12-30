@@ -64,6 +64,45 @@ function newFile(name) {
   };
 }
 
+// Forks can replay the parent's header. Only the first header describes the
+// owner of a rollout. Keep a short display name, never a prompt or a path.
+function ownerOf(p, thread) {
+  const spawn = p.source?.subagent?.thread_spawn;
+  const agent = !!(p.thread_source === 'subagent' || p.source === 'subagent' || p.source?.subagent);
+  const parent = p.parent_thread_id || spawn?.parent_thread_id;
+  const pathName = p.agent_path || spawn?.agent_path;
+  const leaf = typeof pathName === 'string' ? pathName.split('/').at(-1) : null;
+  const name = [leaf, p.agent_nickname, spawn?.agent_nickname].find(
+    (s) => nonempty(s) && /^[\p{L}\p{N}_. -]{1,64}$/u.test(s) && s.trim(),
+  );
+  return {
+    thread,
+    session: p.session_id || thread,
+    parent: nonempty(parent) ? parent : null,
+    agent,
+    label: agent && name ? name.trim().slice(0, 32) : '',
+  };
+}
+
+function attribution(file, p, turn) {
+  const active = file.active === turn;
+  const rootTurn = p.root_turn_id || p.turn_attribution?.root_turn_id || (active && file.activeRoot);
+  const parentTurn =
+    p.parent_turn_id || p.turn_attribution?.parent_turn_id || (active && file.activeParent);
+  const owner = file.owner;
+  const delegated = owner?.agent && ((rootTurn && rootTurn !== turn) || parentTurn);
+  const thread = p.thread_id || (delegated ? owner.thread : file.thread);
+  return {
+    thread,
+    ownerThread: owner?.thread,
+    rootTurn: nonempty(rootTurn) ? rootTurn : null,
+    parentTurn: nonempty(parentTurn) ? parentTurn : null,
+    agent: !!owner?.agent && thread === owner.thread,
+    label: owner?.label,
+    parent: owner?.parent,
+  };
+}
+
 function parseLine(file, line, lifecycle) {
   // Avoid decoding chat, commands, images and tool output as JSON.
   const head = line.slice(0, 300);
@@ -87,6 +126,7 @@ function parseLine(file, line, lifecycle) {
   const p = e?.payload;
   if (!p || typeof p !== 'object') return;
   if (e.type === 'session_meta') {
+    file.owner ??= ownerOf(p, nonempty(p.id) ? p.id : file.thread);
     // The first header is the rollout owner. Forks may then replay a parent's
     // header, turn IDs and terminal events. Keep this separate from accounting.
     if (lifecycle && !('noticeOwner' in file)) {
@@ -101,6 +141,7 @@ function parseLine(file, line, lifecycle) {
       file.noticeCreated = Date.parse(p.timestamp || e.timestamp);
     }
     file.active = null;
+    file.activeRoot = file.activeParent = null;
     file.firstItem = null;
     if (nonempty(p.id)) file.thread = p.id;
     file.session = p.session_id || file.thread;
@@ -172,14 +213,19 @@ function parseLine(file, line, lifecycle) {
         started: p.started_at,
         ended: p.completed_at,
       });
-    if (state === 'started') file.active = turn;
+    const info = attribution(file, p, turn);
+    if (state === 'started') {
+      file.active = turn;
+      file.activeRoot = info.rootTurn;
+      file.activeParent = info.parentTurn;
+    }
     // A later terminal event supersedes an error that the client retried.
     else if (file.active === turn && type !== 'error' && state !== 'retry') file.active = null;
     file.marks.push({
       t,
       turn,
       state,
-      thread: p.thread_id || file.thread,
+      ...info,
       session: file.session,
       project: file.project,
       model: file.model,
@@ -246,7 +292,7 @@ function parseLine(file, line, lifecycle) {
   file.rows.push({
     id,
     t,
-    thread: p.thread_id || file.thread,
+    ...attribution(file, p, p.turn_id || file.active),
     turn: p.turn_id || file.active,
     account: file.account,
     project: file.project,
@@ -373,6 +419,9 @@ async function scan(root, cache = new Map(), lifecycle) {
     for (const r of f.rows) {
       if (unique.has(r.id)) {
         diag.copies++;
+        // A fork can replay the same request before the original file is read.
+        const first = unique.get(r.id);
+        if (first.ownerThread !== first.thread && r.ownerThread === r.thread) unique.set(r.id, r);
         continue;
       }
       unique.set(r.id, r);
