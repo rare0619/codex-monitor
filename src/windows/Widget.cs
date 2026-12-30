@@ -15,6 +15,7 @@ namespace CodexMonitor {
         public bool prior {get;set;}
         public long at {get;set;}
         public long asOf {get;set;}
+        public string source {get;set;}
         public long reset {get;set;}
         public double? left {get;set;}
         public double? budget {get;set;}
@@ -78,7 +79,7 @@ namespace CodexMonitor {
         System.Threading.Tasks.Task<bool> selectTab;
         Point? origin;
         Point start;
-        bool dragging,refreshing,failed,waiting;
+        bool dragging,refreshing,failed,waiting,overPet;
         long lastWrite, lastMinute;
         protected override bool ShowWithoutActivation {get{return true;}}
         static long Now {get{return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}}
@@ -157,7 +158,7 @@ namespace CodexMonitor {
             VisibleChanged+=(s,e)=>{
                 show.Text=Visible?"隐藏浮窗":"显示浮窗";
                 if(Visible){firstDraw=true;PinPet(pin.Checked);PaintPet();motion.Start();}
-                else{motion.Stop();HideBubble();sessions.Hide();}
+                else{motion.Stop();overPet=false;HideBubble();sessions.Hide();}
             };
             menu.Items.Add("还原浮窗位置",null,(s,e)=>{PlaceDefault();DisplayPet(true);});
             menu.Items.Add(new ToolStripSeparator());
@@ -351,10 +352,14 @@ namespace CodexMonitor {
         void PaintPet(){DrawPet(PointsAtPet(Cursor.Position));}
         internal void DrawPet(bool overSprite){DrawPet(overSprite,clock.Elapsed.TotalSeconds);}
         internal void DrawPet(bool overSprite,double t){
-            if(IsDisposed||!Visible||!IsHandleCreated||pet==null||WindowState==FormWindowState.Minimized){HideBubble();sessions.Hide();return;}
+            if(IsDisposed||!Visible||!IsHandleCreated||pet==null||WindowState==FormWindowState.Minimized){overPet=false;HideBubble();sessions.Hide();return;}
             sessions.Update(this,worker.Notices,scale,dark,pin.Checked,animated.Checked);
             long now=Now;
             bool pointing=overSprite&&!origin.HasValue&&!menu.Visible;
+            // Only the entry edge asks for a quota sample. The collector can
+            // coalesce it with a recent read without blocking bubble display.
+            if(pointing&&!overPet)worker.PollQuota();
+            overPet=overSprite;
             float reveal=animation.Hover(pointing,t,animated.Checked);
             double? reading=Crystal.Fraction(data,now);
             double? level=animation.Level(reading,t,animated.Checked);

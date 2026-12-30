@@ -72,7 +72,7 @@ namespace CodexMonitor {
                 new {label="主代理",input=100,output=20,cached=(long?)75,total=120,hit=(double?)75,usd=(double?)0.01,missing=0},
                 new {label="review",input=40,output=10,cached=(long?)null,total=50,hit=(double?)null,usd=(double?)null,missing=1}
             };
-            File.WriteAllText(Status,serializer.Serialize(new {at=now,asOf=now,left=61,reset=now+86400000,state="ok",
+            File.WriteAllText(Status,serializer.Serialize(new {at=now,asOf=now,left=61,reset=now+86400000,state="ok",source="account",
                 budget=61.0,emptyAt=(double?)null,agents,turnInput=140,turnOutput=30,
                 replies=new[]{new {end=now,total=170,agents}}}));
             File.WriteAllText(prefs,serializer.Serialize(new[]{area.Left+area.Width/3,area.Top+area.Height/2,1,1}));
@@ -89,7 +89,7 @@ namespace CodexMonitor {
                     Check((style&0x08080008)==0x08080008,"non-activating layered and pinned");
                     CheckTaskbar(w,"after loading old taskbar preference");
                     var current=Get<Reading>(w,"data");
-                    Check(current!=null && current.left==61,"real status format including null forecast");
+                    Check(current!=null && current.left==61 && current.source=="account","account status including null forecast");
                     Check(current.agents.Length==2 && current.agents[1].label=="review" &&
                         current.agents[1].cached==null && current.turnInput==140 && current.turnOutput==30 &&
                         current.replies[0].agents[0].input==100 && current.replies[0].total==170,
@@ -138,7 +138,10 @@ namespace CodexMonitor {
                     Action outside=()=>w.DrawPet(!simulate&&w.PointsAtPet(corner));
                     outside();Thread.Sleep(140);outside();
                     Check(!Shown(bubble),"no text over transparent margin");
+                    var worker=Get<Collector>(w,"worker");
+                    int before=worker.QuotaPolls;
                     inside();Thread.Sleep(215);inside();
+                    Check(worker.QuotaPolls==before+1,"one quota poll per hover, independent of animation frames");
                     Check(Shown(bubble) && (GetWindowLongW(bubble.Handle,-20)&0x08000020)==0x08000020,"hover shows click-through speech");
                     var currentWindow=GetForegroundWindow();
                     Check(currentWindow!=w.Handle && currentWindow!=bubble.Handle,"neither the pet nor the bubble owns foreground focus");
@@ -146,6 +149,8 @@ namespace CodexMonitor {
                     outside();Thread.Sleep(155);outside();
                     Check(!Shown(bubble),"leave hides speech");
                     anim.Checked=false;inside();
+                    inside();
+                    Check(worker.QuotaPolls==before+2,"new hover polls once with motion disabled");
                     Check(Shown(bubble) && motion.Interval==100,"animation off, hover instant");
                     HideWidget.Set();Poll(w);
                     Check(!w.Visible && !motion.Enabled && !Shown(bubble),"hidden stops drawing");
@@ -176,6 +181,8 @@ namespace CodexMonitor {
         }
     }
     sealed class Collector:IDisposable{
+        internal int QuotaPolls;
+        internal void PollQuota(){QuotaPolls++;}
         internal SessionNotice[] Notices{get{return null;}}
         internal void Acknowledge(SessionNotice item){}
         internal bool Running{get{return true;}}

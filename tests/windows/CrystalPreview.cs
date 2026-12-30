@@ -7,6 +7,7 @@ namespace CodexMonitor {
     sealed class Reading {
         public long at {get;set;}public long asOf {get;set;}public long reset {get;set;}
         public double? left {get;set;}public double? budget {get;set;}
+        public string source {get;set;}
         public string state{get;set;}public string label{get;set;}
         public double? emptyAt{get;set;}public long today{get;set;}
         public double? turnRate{get;set;}public double? turnCacheHitPercent{get;set;}public long? turnInput{get;set;}public long? turnOutput{get;set;}
@@ -166,6 +167,8 @@ namespace CodexMonitor {
             if(args.Length==1&&(args[0]=="--frames"||args[0]=="--portrait")){Gallery(art,args[0]=="--portrait");return;}
             var watch=Stopwatch.StartNew();
             Check(Crystal.Percent(0)=="0%" && Crystal.Percent(1)=="100%" && Crystal.Percent(.935)=="93.5%","percent format");
+            Check(Crystal.Percent(.09999)=="<10%" && Crystal.Percent(.19999)=="<20%" &&
+                Crystal.Percent(.99999)=="<100%" && Crystal.Percent(.00001)=="<0.1%","rounding preserves quota bands");
             Check(Crystal.Percent(null)==null && Crystal.Percent(double.NaN)==null && Crystal.Percent(-.01)==null && Crystal.Percent(1.01)==null,"unknown is blank");
             for(int i=0;i<=100;i++)Check(Crystal.Percent(i/100.0)==i.ToString()+"%","whole percentages");
             var motion=new PetMotion();
@@ -177,9 +180,18 @@ namespace CodexMonitor {
             SessionPreview(art);
             var reading=new Reading{asOf=clock,left=95,reset=clock+6*86400000+72000000,budget=13.8,state="early"};
             var risk=new Reading{asOf=clock,left=16,reset=reading.reset,budget=2.3,state="risk",emptyAt=clock+86400000+600000};
-            Check(PetMessage.Make(reading,clock,false,false).amount=="95%","bubble percentage");
-            Check(PetMessage.Make(reading,clock+1800001,false,false).title=="上次还剩","stale");
-            Check(PetMessage.Make(reading,reading.reset,false,false).amount==null,"expiry");
+            var legacy=PetMessage.Make(reading,clock,false,false);
+            Check(legacy.amount=="95%" && legacy.sample.StartsWith("日志 "),"legacy log quota");
+            reading.source="account";
+            var live=PetMessage.Make(reading,clock,false,false);
+            Check(live.sample.StartsWith("账号 ") && live.Key!=legacy.Key,"account source invalidates the old bubble");
+            reading.asOf=clock+1000;
+            Check(PetMessage.Make(reading,clock+1000,false,false).Key!=live.Key,"new account sample even with the same percentage");
+            reading.asOf=clock;
+            var stale=PetMessage.Make(reading,clock+1800001,false,false);
+            Check(stale.title=="上次还剩" && stale.budget.StartsWith("账号采样"),"stale sample keeps its source");
+            var expired=PetMessage.Make(reading,reading.reset,false,false);
+            Check(expired.amount==null && expired.sample==null && Crystal.Fraction(reading,reading.reset)==null,"expiry");
             Check(Crystal.Fraction(new Reading{reset=clock+10000,left=0},clock)==0,"valid depleted quota");
             Check(Crystal.Fraction(new Reading{reset=clock+10000,left=-1},clock)==null,"negative rejected");
             Check(Crystal.Fraction(new Reading{reset=clock+10000,left=101},clock)==null,"over 100 rejected");

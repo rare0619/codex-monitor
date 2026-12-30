@@ -39,8 +39,8 @@ namespace CodexMonitor {
             return Color.FromArgb((int)(a.R+(b.R-a.R)*u),(int)(a.G+(b.G-a.G)*u),(int)(a.B+(b.B-a.B)*u));
         }
         internal static double? Fraction(Reading d,long now){
-            if(d==null || !d.left.HasValue || double.IsNaN(d.left.Value)||double.IsInfinity(d.left.Value)||
-                d.left.Value<0||d.left.Value>100||d.reset<=now||d.reset>253402300799999L)return null;
+            if(d==null || d.state=="unknown" || !d.left.HasValue || double.IsNaN(d.left.Value)||double.IsInfinity(d.left.Value)||
+                d.left.Value<0||d.left.Value>100||d.reset<=now||d.asOf>=d.reset||d.reset>253402300799999L)return null;
             return d.left.Value/100.0;
         }
         internal static QuotaTone Tone(double? fraction){
@@ -48,7 +48,7 @@ namespace CodexMonitor {
             return fraction<.10?QuotaTone.Red:fraction<.20?QuotaTone.Orange:QuotaTone.Normal;
         }
         internal static bool Stale(Reading d,long now){
-            return d!=null && (d.state=="stale" || now-d.asOf>1800000 || now<d.asOf-60000);
+            return d!=null && (d.state=="stale" || d.asOf<=0 || d.asOf<now-1800000 || d.asOf>now+60000);
         }
         internal Crystal(int pixels,byte[] png) {
             size=pixels;width=WidthAt(pixels);factor=pixels<164?2:1;
@@ -307,7 +307,12 @@ namespace CodexMonitor {
         double? lastReading;
         internal static string Percent(double? value){
             if(!value.HasValue||!(value>=0&&value<=1))return null;
-            return (value.Value*100).ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+"%";
+            // Keep rounding from crossing a warning threshold or implying a
+            // fully spent / entirely unused quota. The liquid uses raw values.
+            double pct=value.Value*100,rounded=Math.Floor(pct*10+.5+1e-10)/10;
+            if(rounded==0 && pct>0)return "<0.1%";
+            string prefix=(rounded==10 || rounded==20 || rounded==100) && pct<rounded?"<":"";
+            return prefix+rounded.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+"%";
         }
         void SetNumber(double? reading){
             if(lastReading==reading)return;

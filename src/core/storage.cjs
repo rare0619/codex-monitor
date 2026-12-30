@@ -4,6 +4,7 @@ const path = require('node:path'),
 const { createHash } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { projectKey } = require('./metrics.cjs');
+const { WEEK } = require('./usage.cjs');
 const hash = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 24);
 const profileKey = (home) => hash(path.resolve(home).toLowerCase());
 function alias(account) {
@@ -93,6 +94,12 @@ function load(db, previous) {
     failure: r.category ? { category: r.category, message: r.message } : null,
   }));
   append('quota', samples, (r) => ({ t: r.t, account: r.account, used: r.used, end: r.end }));
+  const live = db.prepare("SELECT value FROM meta WHERE k='liveQuota'").get();
+  if (live) {
+    const snapshot = JSON.parse(live.value);
+    state.liveQuota = snapshot.clearedAt == null ? snapshot : null;
+    state.quotaClearedAt = snapshot.clearedAt;
+  }
   state.diag = JSON.parse(db.prepare("SELECT value FROM meta WHERE k='quality'").get()?.value || '{}');
   return state;
 }
@@ -136,6 +143,41 @@ function openStore(folder, home) {
     'INSERT OR IGNORE INTO events(id,t,account,project,session,turn,model,state,duration,ttft,category,message,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
   );
   const sample = db.prepare('INSERT OR IGNORE INTO quota VALUES(?,?,?,?)');
+  const priorQuota = db.prepare(
+    'SELECT used,end FROM quota WHERE account=? AND t<=? ORDER BY t DESC LIMIT 1',
+  );
+  // Polls update freshness independently of observation history. An unavailable
+  // account service is not the same as an explicit sign-out or missing window.
+  function saveLiveQuota(value) {
+    if (value === undefined) return false;
+    if (value === null) {
+      set.run('liveQuota', JSON.stringify({ clearedAt: Date.now() }));
+      return true;
+    }
+    const { t, used, end } = value;
+    if (
+      !Number.isSafeInteger(t) ||
+      t <= 0 ||
+      !Number.isSafeInteger(end) ||
+      end <= t ||
+      end - t > WEEK + 120000 ||
+      !Number.isFinite(used) ||
+      used < 0 ||
+      used > 100
+    )
+      return false;
+    const previous = JSON.parse(get('liveQuota') || '{}');
+    if (t < (previous.t ?? previous.clearedAt ?? 0)) return false;
+    const account =
+      typeof value.account === 'string' && value.account.trim() ? alias(value.account) : null;
+    // Unidentified readings are display-only: they cannot safely share a history.
+    if (account) {
+      const prior = previous.account === account ? previous : priorQuota.get(account, t);
+      if (!prior || used !== prior.used || end !== prior.end) sample.run(t, account, used, end);
+    }
+    set.run('liveQuota', JSON.stringify({ t, account, used, end }));
+    return true;
+  }
   const check = db.prepare('INSERT OR REPLACE INTO wsl_files(fileKey,stamp,errors) VALUES(?,?,?)');
   function fileIndex() {
     return new Map(
@@ -253,6 +295,7 @@ function openStore(folder, home) {
           changed ||= !!result.changes;
           pending.push(s);
         }
+      if (saveLiveQuota(batch.liveQuota)) changed = true;
       for (const f of batch.index || []) check.run(f.key, f.stamp, f.errors);
       set.run('quality', JSON.stringify(batch.diag));
       set.run('lastScan', String(Date.now()));

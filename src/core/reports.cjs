@@ -82,7 +82,7 @@ function quota(db, a = {}) {
   const round = (v) => (Number.isFinite(v) ? +v.toFixed(2) : undefined);
   const stamp = (t) => (t ? new Date(t).toISOString() : undefined);
   const details = {
-    source: live ? 'Codex 账号读数' : '本机日志最近快照',
+    source: live || q.source === 'account' ? 'Codex 账号读数' : '本机日志最近快照',
     timeZone: db.zone,
     asOf: stamp(q.asOf),
     status: q.state,

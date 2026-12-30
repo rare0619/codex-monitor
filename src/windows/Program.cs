@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Monitor")]
 [assembly: AssemblyProduct("Codex Monitor for Windows")]
-[assembly: AssemblyVersion("2.11.0.0")]
+[assembly: AssemblyVersion("2.12.0.0")]
 
 namespace CodexMonitor {
     static class Program {
@@ -57,7 +57,7 @@ namespace CodexMonitor {
         }
         static void Unpack() {
             Directory.CreateDirectory(Assets);
-            foreach(string name in new[]{"monitor.cjs","metrics.cjs","usage.cjs","active-turn.cjs","session-notices.cjs","wsl-session.cjs","wsl-history.cjs","turns.cjs","storage.cjs","prices.cjs","price-parser.cjs","price-sync.cjs","api-prices.json","errors.cjs","panel.cjs","dashboard.html","dashboard.css",
+            foreach(string name in new[]{"monitor.cjs","metrics.cjs","usage.cjs","active-turn.cjs","session-notices.cjs","wsl-session.cjs","wsl-history.cjs","turns.cjs","storage.cjs","prices.cjs","price-parser.cjs","price-sync.cjs","quota-sync.cjs","api-prices.json","errors.cjs","panel.cjs","dashboard.html","dashboard.css",
                 "dashboard.js","WebView2Loader.dll","WebView2-LICENSE.txt"}) {
                 string dest=Path.Combine(Assets,name);
                 byte[] content=Resource(name);
@@ -188,6 +188,31 @@ namespace CodexMonitor {
             }
             appearance=value;
         }
+        internal void PollQuota(){
+            try{
+                if(!Running)return;
+                process.StandardInput.WriteLine("quota");
+                process.StandardInput.Flush();
+            }catch(IOException){}catch(InvalidOperationException){}
+        }
+        // A widget started directly from Explorer may not inherit the CLI
+        // path that Codex adds to its own shell and plugin processes.
+        static string DesktopCli(){
+            string cli=Environment.GetEnvironmentVariable("CODEX_APP_RUNTIME_CLI_PATH");
+            if(!String.IsNullOrEmpty(cli) && File.Exists(cli))return cli;
+            string apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"WindowsApps\OpenAI.Codex_");
+            string candidate=null;
+            foreach(var proc in Process.GetProcessesByName("codex"))using(proc){
+                try{
+                    var module=proc.MainModule;
+                    if(module==null)continue;
+                    string file=module.FileName;
+                    if(file.StartsWith(apps,StringComparison.OrdinalIgnoreCase) &&
+                        file.EndsWith(@"\app\resources\codex.exe",StringComparison.OrdinalIgnoreCase))candidate=file;
+                }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}catch(NotSupportedException){}
+            }
+            return candidate;
+        }
         internal void Refresh() {
             if(Running) {process.StandardInput.WriteLine("refresh");process.StandardInput.Flush();return;}
             if(process!=null)process.Dispose();
@@ -200,6 +225,8 @@ namespace CodexMonitor {
             settings.EnvironmentVariables["TMP"]=Program.Local;
             settings.EnvironmentVariables["CODEX_MONITOR_ROOT"]=Program.Root;
             settings.EnvironmentVariables.Remove("NODE_OPTIONS");
+            string cli=DesktopCli();
+            if(cli!=null)settings.EnvironmentVariables["CODEX_APP_RUNTIME_CLI_PATH"]=cli;
             process=Process.Start(settings);
             VisibleTab=false;
             reading=null;

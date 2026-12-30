@@ -63,12 +63,13 @@ function cyclesOf(samples) {
 
 function forecast(c, now = Date.now()) {
   if (!c) return { state: 'unknown', label: '暂无周额度' };
+  if (now >= c.reset) return { state: 'stale', label: '等待重置后读数', reset: c.reset, asOf: c.last };
   const left = 100 - c.used,
     days = (c.reset - c.last) / DAY,
     elapsed = (c.last - c.start) / DAY;
   const q = { left, asOf: c.last, reset: c.reset, used: c.used, days, start: c.start };
-  if (now >= c.reset || now - c.last > 30 * 60000 || now < c.last - 60000)
-    return { ...q, state: 'stale', label: now >= c.reset ? '等待重置后读数' : '等待新读数' };
+  if (now - c.last > 30 * 60000 || now < c.last - 60000)
+    return { ...q, state: 'stale', label: '等待新读数' };
   if (left <= 0) return { ...q, state: 'empty', label: '周额度已用完', budget: 0 };
   q.budget = left / days;
   if (c.n < 3 || elapsed < 0.25 || c.last - c.first < 2 * HOUR || c.used - c.min < 1)
@@ -105,12 +106,59 @@ function projectKey(raw) {
       .toLowerCase();
   return path.posix.normalize(raw).replace(/\/+$/, '');
 }
-function summarize({ rows, samples, marks = [], diag, normalized = false }, now = Date.now()) {
-  const scope = samples.findLast((s) => s.account)?.account;
+function quotaHistory(samples, live, clearedAt, now) {
+  // Windows and WSL can be signed in to different accounts. An anonymous live
+  // reading can show a budget but cannot establish which history belongs to it.
+  if (live === null) samples = samples.filter((s) => s.account && s.t > clearedAt);
+  const account = live ? live.account : samples.findLast((s) => s.account)?.account;
+  const history = samples.filter((s) => (account ? s.account === account : !live && !s.account));
+  if (!live) {
+    const cycles = cyclesOf(history);
+    return { cycles, quota: { ...forecast(cycles.at(-1), now), source: 'log' } };
+  }
+
+  // Keep earlier observations for forecasting. The live reset wins over an
+  // older conflicting schedule, including a correction to an earlier time.
+  const points = history
+    .filter((s) => s.t < live.t && s.end <= live.end + RESET_CORRECTION)
+    .map((s) => (s.end > live.end ? { ...s, end: live.end } : s));
+  const prior = points.at(-1);
+  if (!prior || prior.used !== live.used || prior.end !== live.end) points.push(live);
+  let latest = live;
+  for (const s of history) {
+    if (s.t <= live.t) continue;
+    if (s.t < latest.end && s.end < latest.end - RESET_CORRECTION) continue;
+    // A log can arrive just after an account poll with a slightly older
+    // counter. Accept increases immediately and sustained corrections later.
+    if (
+      s.t < latest.end &&
+      Math.abs(s.end - latest.end) <= RESET_JITTER &&
+      s.used < latest.used &&
+      s.t - latest.t <= REPLAY_GRACE
+    )
+      continue;
+    points.push(s);
+    latest = s;
+  }
+  const cycles = cyclesOf(points);
+  const current = cycles.at(-1);
+  const fromAccount = current.last <= live.t;
+  // Refresh the timestamp without inventing another observation for n.
+  if (fromAccount) {
+    current.last = live.t;
+    current.used = live.used;
+    current.end = current.reset = live.end;
+  }
+  return { cycles, quota: { ...forecast(current, now), source: fromAccount ? 'account' : 'log' } };
+}
+
+function summarize(
+  { rows, samples, marks = [], diag, normalized = false, liveQuota, quotaClearedAt },
+  now = Date.now(),
+) {
   const single = new Set(samples.map((s) => s.account).filter(Boolean)).size <= 1;
   // A calendar filter cuts local events by time. It never assigns remote spend to those events.
-  const cycles = cyclesOf(samples.filter((s) => s.account === scope || (single && !s.account)));
-  const quota = forecast(cycles.at(-1), now);
+  const { cycles, quota } = quotaHistory(samples, liveQuota, quotaClearedAt, now);
   const sessionNames = new Map(),
     projects = new Map(),
     names = new Map(),

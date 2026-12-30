@@ -125,10 +125,13 @@ function decode(raw) {
 }
 function load(snapshot) {
   if (!snapshot?.calls) return;
-  // A price refresh can finish between two usage samples.
+  // Local snapshots may finish decompressing out of order. An account
+  // sample or a price refresh can also arrive between usage samples.
+  if (!iframe && db && snapshot.at < db.at) return;
   if (
     db &&
     db.at === snapshot.at &&
+    JSON.stringify(db.quota) === JSON.stringify(snapshot.quota) &&
     db.pricing.syncState === snapshot.pricing.syncState &&
     db.pricing.syncedAt === snapshot.pricing.syncedAt &&
     db.pricing.asOf === snapshot.pricing.asOf
@@ -279,48 +282,72 @@ function buildPeriods(initial) {
     initial ? Math.max(0, i) : Math.min(old, range.length - 1),
   );
 }
+function quotaPercent(left) {
+  // Match Crystal.Percent without rounding across a color or exhaustion boundary.
+  const rounded = Math.floor(left * 10 + 0.5 + 1e-10) / 10;
+  if (rounded === 0 && left > 0) return '<0.1%';
+  return ([10, 20, 100].includes(rounded) && left < rounded ? '<' : '') + rounded + '%';
+}
+let quotaTimer;
 function quota(init = false) {
-  const q = db.quota,
-    now = Date.now(),
-    stale = q.state === 'stale' || now - q.asOf > 1800000 || now >= q.reset;
-  const low =
-    !stale &&
+  const q = db.quota || {},
+    now = Date.now();
+  const sampled = Number.isFinite(q.asOf) && q.asOf > 0;
+  const valid =
     q.state !== 'unknown' &&
-    Number.isFinite(q.asOf) &&
-    q.asOf <= now + 60000 &&
     Number.isFinite(q.reset) &&
-    q.reset > q.asOf &&
+    q.reset <= 253402300799999 &&
+    q.reset > now &&
+    (!sampled || q.asOf < q.reset) &&
     Number.isFinite(q.left) &&
     q.left >= 0 &&
-    q.left < 20;
+    q.left <= 100;
+  const stale =
+    valid && (!sampled || q.state === 'stale' || now - q.asOf > 1800000 || q.asOf > now + 60000);
+  const fresh = valid && !stale;
+  const low = fresh && q.left < 20;
   $('quotaToggle').dataset.level = low ? (q.left < 10 ? 'critical' : 'warning') : '';
   put(
     'quotaToggle',
     '周剩余 ' +
-      (q.left == null ? '—' : q.left + '%') +
+      (valid ? quotaPercent(q.left) : '—') +
       '  ' +
-      (stale ? '· 旧读数' : q.state === 'risk' ? '· 偏快' : '') +
+      (stale ? '· 旧读数' : fresh && q.state === 'risk' ? '· 偏快' : '') +
       '  ⌄',
   );
-  $('qgrid').innerHTML = [
-    ['重置时间', q.reset ? dt(q.reset) : '待确认'],
-    ['日均可用', stale || q.budget == null ? '—' : q.budget.toFixed(1) + ' 个百分点'],
+  const source = q.source === 'account' ? '账号' : '日志';
+  const sample = valid && sampled ? source + '采样 · ' + stamp(q.asOf) : '';
+  let estimate = '等待最新额度';
+  if (fresh) {
+    estimate = q.label || '等待更多样本';
+    if (q.state === 'risk') {
+      if (q.emptyAt > 0 && q.emptyAt <= q.reset) estimate = dt(q.emptyAt) + ' 用尽';
+    } else if (Number.isFinite(q.spare)) estimate = '预计余 ' + q.spare.toFixed(1) + '%';
+  }
+  const budget = fresh && Number.isFinite(q.budget) ? q.budget.toFixed(1) + ' 个百分点' : '—';
+  $('qgrid').innerHTML =
+    (sample ? '<small style="grid-column:1/-1">' + h(sample) + '</small>' : '') +
     [
-      '按当前均速',
-      stale
-        ? '等待最新额度'
-        : q.state === 'risk'
-          ? dt(q.emptyAt) + ' 用尽'
-          : q.spare == null
-            ? q.label
-            : '预计余 ' + q.spare.toFixed(1) + '%',
-    ],
-  ]
-    .map(([k, v]) => '<div><small>' + k + '</small><b>' + h(v) + '</b></div>')
-    .join('');
-  $('trialBox').hidden = stale || !q.days || !q.left;
-  if (init) $('trial').value = Math.floor((q.budget || 0) * 10) / 10;
-  trial();
+      ['重置时间', valid ? dt(q.reset) : '待确认'],
+      ['日均可用', budget],
+      ['按当前均速', estimate],
+    ]
+      .map(([k, v]) => '<div><small>' + k + '</small><b>' + h(v) + '</b></div>')
+      .join('');
+  const resetTrial = init || $('trialBox').hidden;
+  $('trialBox').hidden = !fresh || !(q.days > 0) || !q.left;
+  if (!$('trialBox').hidden) {
+    if (resetTrial) $('trial').value = Math.floor((q.budget || 0) * 10) / 10;
+    trial();
+  }
+  // A static card or an unchanged local file still ages and expires.
+  clearTimeout(quotaTimer);
+  if (valid) {
+    let next = q.reset;
+    if (fresh) next = Math.min(next, q.asOf + 1800001);
+    else if (q.asOf > now + 60000) next = Math.min(next, q.asOf - 60000);
+    quotaTimer = setTimeout(() => quota(), Math.min(next - now, 2147483647));
+  }
 }
 function trial() {
   const amt = +$('trial').value,
@@ -1183,10 +1210,14 @@ $('reset').onclick = () => {
   render();
 };
 $('quotaToggle').onclick = () => {
+  if (db) quota();
   $('quota').hidden = !$('quota').hidden;
   $('quotaToggle').setAttribute('aria-expanded', String(!$('quota').hidden));
 };
 $('trial').oninput = trial;
+document.addEventListener('visibilitychange', () => {
+  if (db && !document.hidden) quota();
+});
 const loopback = location.hostname === '127.0.0.1' && !!location.hash;
 const iframe = window.parent !== window && !loopback && location.protocol !== 'file:';
 // Change only CSS tokens. Keep the user's tab, filters and scroll position intact.
@@ -1332,7 +1363,7 @@ if (iframe) {
     id: 1,
     method: 'ui/initialize',
     params: {
-      appInfo: { name: 'codex-monitor', version: '2.11.0' },
+      appInfo: { name: 'codex-monitor', version: '2.12.0' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     },

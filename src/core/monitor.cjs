@@ -10,6 +10,7 @@ const { openStore } = require('./storage.cjs');
 const { servePanel, pack } = require('./panel.cjs');
 const pricing = require('./prices.cjs');
 const { createPriceSync, watchPrices } = require('./price-sync.cjs');
+const { watchQuota } = require('./quota-sync.cjs');
 
 const root = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const desktop = process.argv.includes('--windows');
@@ -65,23 +66,24 @@ async function syncWsl() {
     wslTimer = setTimeout(syncWsl, 12000);
   }
 }
+let quotaPoll, pendingQuota;
+function refresh() {
+  quotaPoll?.check();
+  run(true);
+}
 const panel =
   watch && !dry
-    ? servePanel(
-        dashboard,
-        target,
-        () => run(true),
-        (visible) => {
-          // Report only the presence of a live authenticated tab to the Windows parent.
-          if (desktop && parent) process.stdout.write(visible ? 'visible\n' : 'hidden\n');
-        },
-      )
+    ? servePanel(dashboard, target, refresh, (visible) => {
+        // Report only the presence of a live authenticated tab to the Windows parent.
+        if (desktop && parent) process.stdout.write(visible ? 'visible\n' : 'hidden\n');
+      })
     : null;
 const meter =
   desktop && parent && watch && !dry
     ? liveMeter(root, (line) => process.stdout.write('meter ' + line + '\n'))
     : null;
 process.on('exit', () => {
+  quotaPoll?.close();
   meter?.close();
   if (store) store.close();
 });
@@ -113,6 +115,7 @@ async function update(force) {
     force = true;
   }
   if (local.changed || first || force) meter?.sample(local);
+  if (pendingQuota !== undefined) force = true;
   if (
     !force &&
     !first &&
@@ -126,8 +129,10 @@ async function update(force) {
   // keeps serving the last consistent snapshot, including any offline history.
   const remote = watch ? incoming || delta() : await collect();
   const result = combine(local, remote);
+  if (pendingQuota !== undefined) result.liveQuota = pendingQuota;
   result.diag.syncing = watch && syncing;
   const batch = store ? store.ingest(result) : result;
+  pendingQuota = undefined;
   if (incoming === remote) incoming = null;
   if (!watch && !batch.rows.length && (!result.diag.files || result.diag.files === result.diag.failed))
     throw Error('No readable Codex logs');
@@ -202,10 +207,13 @@ if (desktop && watch) {
   const input = require('node:readline').createInterface({ input: process.stdin });
   input.on('line', (line) => {
     if (line === 'refresh') {
-      run(true);
+      refresh();
       syncWsl();
-    } else if (line === 'open' || line === 'close') dashboardOpen = line === 'open';
-    else if (line.startsWith('theme ')) panel?.setTheme(line.slice(6));
+    } else if (line === 'quota') quotaPoll?.check();
+    else if (line === 'open' || line === 'close') {
+      dashboardOpen = line === 'open';
+      if (dashboardOpen) quotaPoll?.check();
+    } else if (line.startsWith('theme ')) panel?.setTheme(line.slice(6));
     else if (notices && line.startsWith('ack ')) {
       try {
         notices.ack(JSON.parse(line.slice(4)));
@@ -218,6 +226,14 @@ if (desktop && watch) {
 }
 notices?.publish();
 if (watch && !dry) {
+  // Only the desktop collector polls the account. MCP connections share its
+  // SQLite snapshot, so opening more chats cannot create extra requests.
+  if (desktop && process.platform === 'win32') {
+    quotaPoll = watchQuota(root, (value) => {
+      pendingQuota = value;
+      run(true);
+    });
+  }
   watchPrices(target, (sheet) => {
     pendingSheet = sheet;
     if (!first || busy) run(true);

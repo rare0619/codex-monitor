@@ -28,7 +28,9 @@ Open a new conversation and ask Codex to show the quota widget, or run `& .\buil
 
 The reply footer and composer include subagent work linked to the same root turn. Hover over either combined reading to see each agent’s input, output, total tokens, cache hit rate and estimated cost. Large groups cycle through multiple pages. Combined speed uses the parent turn’s elapsed time. Cache hit rate uses the sum of cached reads divided by total input. Unlinked requests stay separate, and combined readings never add records to the usage ledger.
 
-The ball turns orange below 20% and red below 10%. Forecasts assume the current cycle's average spending rate continues. Readings can be missing or stale when the local logs have no fresh quota sample.
+The widget checks the signed-in account's weekly quota through the local [Codex App Server](https://developers.openai.com/codex/app-server/) at startup and about once a minute, even when local conversations are idle. Hovering, opening the dashboard or refreshing can trigger an earlier check, at most once every 15 seconds. The tooltip shows the source and sample time. If the CLI or network is unavailable, the monitor uses the last valid account or log reading, marks it stale after 30 minutes and hides it at reset. This sync updates quota only. Web conversations do not create local token records.
+
+The ball turns orange below 20% and red below 10%. Forecasts assume the current cycle's average spending rate continues.
 
 ### API price updates
 

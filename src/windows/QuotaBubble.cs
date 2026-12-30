@@ -35,7 +35,7 @@ namespace CodexMonitor {
     }
 
     sealed class PetMessage {
-        internal string title,amount,forecast,budget,reset;
+        internal string title,amount,forecast,budget,reset,sample;
         internal QuotaTone tone;
         static string Date(long ms){return DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("MM/dd HH:mm",CultureInfo.InvariantCulture);}
         internal static PetMessage Make(Reading data,long now,bool failed,bool refreshing){
@@ -53,10 +53,12 @@ namespace CodexMonitor {
             m.title=old?"上次还剩":"本周还剩";
             m.amount=Crystal.Percent(data.left/100);
             m.tone=Crystal.Tone(data.left/100);
+            string source=data.source=="account"?"账号":"日志";
             if(old){
                 m.forecast=failed?"采集暂停了，右键可以刷新。":"读数有些旧，先不做预测。";
-                m.budget=data.asOf>0&&data.asOf<=253402300799999L?Date(data.asOf)+" 更新":"正在等待新读数";
+                m.budget=data.asOf>0?source+"采样  "+Date(data.asOf):"正在等待新读数";
             }else{
+                m.sample=source+" "+DateTimeOffset.FromUnixTimeMilliseconds(data.asOf).ToLocalTime().ToString("HH:mm:ss",CultureInfo.InvariantCulture);
                 switch(data.state){
                     case "empty":m.forecast="这周的额度用完了，等重置吧。";break;
                     case "early":m.forecast="再观察一会儿，就能估算啦。";break;
@@ -71,7 +73,7 @@ namespace CodexMonitor {
             m.reset=Date(data.reset)+"  重置";
             return m;
         }
-        internal string Key{get{return title+"|"+amount+"|"+tone+"|"+forecast+"|"+budget+"|"+reset;}}
+        internal string Key{get{return title+"|"+amount+"|"+tone+"|"+forecast+"|"+budget+"|"+reset+"|"+sample;}}
     }
 
     struct BubbleLayout {
@@ -126,6 +128,7 @@ namespace CodexMonitor {
             using(var titleFont=new Font("Microsoft YaHei UI",14.5f,FontStyle.Bold,GraphicsUnit.Pixel))
             using(var bodyFont=new Font("Microsoft YaHei UI",13f,FontStyle.Regular,GraphicsUnit.Pixel))
             using(var fineFont=new Font("Microsoft YaHei UI",12f,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var sampleFont=new Font("Microsoft YaHei UI",11f,FontStyle.Regular,GraphicsUnit.Pixel))
             using(var pctFont=new Font("Segoe UI",24.5f,FontStyle.Bold,GraphicsUnit.Pixel))
             using(var main=new SolidBrush(Color.FromArgb(a,fg)))
             using(var sub=new SolidBrush(Color.FromArgb(a,secondary)))
@@ -159,6 +162,7 @@ namespace CodexMonitor {
                 Label(g,fineFont,sub,m.budget,x+38,83);
                 g.DrawEllipse(line,x+18,98,12,12);g.DrawLines(line,new[]{new PointF(x+24,100.7f),new PointF(x+24,104),new PointF(x+26.6f,105.5f)});
                 Label(g,fineFont,sub,m.reset,x+38,104);
+                if(m.sample!=null)Label(g,sampleFont,sub,m.sample,x+149,104);
             }
             if(factor==1)return bmp;
             var result=new Bitmap(w,h,PixelFormat.Format32bppPArgb);
