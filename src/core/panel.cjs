@@ -8,7 +8,13 @@ const { pipeline } = require('node:stream/promises');
 
 function shell(dir = __dirname) {
   const src = (name) => fs.readFileSync(path.join(dir, 'dashboard.' + name), 'utf8');
-  return src('html')
+  // The installed WebView keeps the icon beside the HTML. Embed it for
+  // chat cards and the local HTTP panel, which have no asset directory.
+  const html = src('html');
+  const icon = html.includes('../../plugin/assets/icon.png') ? '../../plugin/assets/icon.png' : 'icon.png';
+  const data = fs.readFileSync(path.join(dir, icon)).toString('base64');
+  return html
+    .replaceAll('"' + icon + '"', '"data:image/png;base64,' + data + '"')
     .replace('<link rel="stylesheet" href="dashboard.css">', () => '<style>' + src('css') + '</style>')
     .replace('<script src="dashboard.js"></script>', () => '<script>' + src('js') + '</script>');
 }

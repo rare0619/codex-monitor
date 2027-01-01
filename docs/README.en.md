@@ -1,4 +1,4 @@
-# Codex Monitor
+# <img src="../plugin/assets/icon.png" width="42" height="42" alt=""> Codex Monitor
 
 [简体中文](../README.md) · [Privacy](privacy.md) · [Contributing](../CONTRIBUTING.md)
 

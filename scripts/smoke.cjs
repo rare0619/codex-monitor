@@ -104,6 +104,9 @@ async function main() {
     const card = (await rpc('resources/read', { uri })).contents[0];
     assert.ok(card.text.includes('quotaToggle'));
     assert.ok(card.text.includes('priceSync'));
+    const avatar = fs.readFileSync(path.join(plugin, 'assets/icon.png')).toString('base64');
+    assert.ok(card.text.includes('src="data:image/png;base64,' + avatar + '"'));
+    assert.ok(card.text.includes('href="data:image/png;base64,' + avatar + '"'));
     console.log('PASS packaged MCP server, tools, synthetic usage and embedded dashboard');
   } finally {
     app.stdin.end();

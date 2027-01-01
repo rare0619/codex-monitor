@@ -36,6 +36,7 @@ $resources = [ordered]@{
         'errors.cjs', 'panel.cjs'
     )
     'src/dashboard' = @('dashboard.html', 'dashboard.css', 'dashboard.js')
+    'plugin/assets' = @('icon.png')
     'assets' = @('luna-pearl.png')
 }
 $options = @(
@@ -112,36 +113,58 @@ try {
     $zip.Dispose()
 }
 
-# Build a multi-resolution tray icon locally. ICO stores its directory first,
-# followed by PNG frames. A dimension of zero denotes the 256-pixel frame.
 Add-Type -AssemblyName System.Drawing
+$iconSource = Join-Path $root 'plugin/assets/icon.png'
 $icon = Join-Path $sdk 'monitor.ico'
-$writer = [IO.BinaryWriter]::new([IO.File]::Create($icon))
+# Keep the plugin artwork's framing. Premultiply the color channels before
+# resampling so hidden RGB in transparent pixels cannot darken the outline.
+$art = $canvas = $edges = $ico = $writer = $null
 try {
-    $sizes = @(16, 24, 32, 48, 64, 128, 256)
+    $art = [Drawing.Bitmap]::new($iconSource)
+    $side = [Math]::Max($art.Width, $art.Height)
+    $canvas = [Drawing.Bitmap]::new($side, $side, [Drawing.Imaging.PixelFormat]::Format32bppPArgb)
+    $paint = [Drawing.Graphics]::FromImage($canvas)
+    try {
+        $paint.CompositingMode = 'SourceCopy'
+        $paint.Clear([Drawing.Color]::Transparent)
+        $x = [int][Math]::Floor(($side - $art.Width) / 2)
+        $y = [int][Math]::Floor(($side - $art.Height) / 2)
+        $paint.DrawImageUnscaled($art, $x, $y)
+    } finally {
+        $paint.Dispose()
+    }
+
+    # Mirror the outermost pixels for the bicubic filter and render each
+    # size directly from the master, including the common 125% and 150% scales.
+    $edges = [Drawing.Imaging.ImageAttributes]::new()
+    $edges.SetWrapMode([Drawing.Drawing2D.WrapMode]::TileFlipXY)
+    $sizes = @(16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+    $ico = [IO.MemoryStream]::new()
+    $writer = [IO.BinaryWriter]::new($ico)
     $writer.Write([uint16]0)
     $writer.Write([uint16]1)
     $writer.Write([uint16]$sizes.Count)
     $offset = 6 + 16 * $sizes.Count
     $frames = [Collections.Generic.List[byte[]]]::new()
     foreach ($size in $sizes) {
-        $bitmap = [Drawing.Bitmap]::new($size, $size)
-        $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        $background = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(23, 42, 53))
-        $ring = [Drawing.Pen]::new([Drawing.Color]::FromArgb(112, 230, 192), 7)
-        $bytes = [IO.MemoryStream]::new()
+        $bitmap = $bytes = $null
         try {
-            $graphics.SmoothingMode = 'AntiAlias'
-            $graphics.ScaleTransform(($size / 64.0), ($size / 64.0))
-            $ring.StartCap = 'Round'
-            $ring.EndCap = 'Round'
-            $graphics.FillEllipse($background, 0, 0, 64, 64)
-            $graphics.DrawArc($ring, 9, 9, 46, 46, -90, 265)
-            $graphics.FillRectangle([Drawing.Brushes]::White, 22, 28, 6, 10)
-            $graphics.FillRectangle([Drawing.Brushes]::White, 35, 28, 6, 10)
+            $bitmap = [Drawing.Bitmap]::new($size, $size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.CompositingMode = 'SourceCopy'
+                $graphics.InterpolationMode = 'HighQualityBicubic'
+                $graphics.PixelOffsetMode = 'Half'
+                $rect = [Drawing.Rectangle]::new(0, 0, $size, $size)
+                $graphics.DrawImage($canvas, $rect, 0, 0, $side, $side, [Drawing.GraphicsUnit]::Pixel, $edges)
+            } finally {
+                $graphics.Dispose()
+            }
+            $bytes = [IO.MemoryStream]::new()
             $bitmap.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
             $frame = $bytes.ToArray()
             $frames.Add($frame)
+            # ICO directory entries encode a 256-pixel dimension as zero.
             $writer.Write([byte]($size % 256))
             $writer.Write([byte]($size % 256))
             $writer.Write([uint16]0)
@@ -151,12 +174,17 @@ try {
             $writer.Write([uint32]$offset)
             $offset += $frame.Length
         } finally {
-            foreach ($item in $bytes, $ring, $background, $graphics, $bitmap) { $item.Dispose() }
+            if ($null -ne $bytes) { $bytes.Dispose() }
+            if ($null -ne $bitmap) { $bitmap.Dispose() }
         }
     }
     foreach ($frame in $frames) { $writer.Write([byte[]]$frame) }
+    $writer.Flush()
+    [IO.File]::WriteAllBytes($icon, $ico.ToArray())
 } finally {
-    $writer.Dispose()
+    foreach ($resource in $writer, $ico, $edges, $canvas, $art) {
+        if ($null -ne $resource) { $resource.Dispose() }
+    }
 }
 
 $options += "/win32icon:$icon"

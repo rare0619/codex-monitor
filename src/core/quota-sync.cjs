@@ -150,7 +150,7 @@ function readQuota(
       id: 1,
       method: 'initialize',
       params: {
-        clientInfo: { name: 'codex_monitor', title: 'Codex Monitor', version: '2.12.1' },
+        clientInfo: { name: 'codex_monitor', title: 'Codex Monitor', version: '2.12.2' },
         capabilities: {},
       },
     });

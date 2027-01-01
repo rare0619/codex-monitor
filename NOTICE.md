@@ -5,8 +5,8 @@ the [MIT License](LICENSE).
 
 ## Artwork
 
-The white dragon illustration in `assets/luna-pearl.png` and depictions of
-that illustration in the preview images and animation are provided for use
+The white dragon illustration in `assets/luna-pearl.png`, the pixel avatar
+in `plugin/assets/icon.png`, and their depictions in previews and animations are provided for use
 with Codex Monitor. The MIT license for the code does not cover that artwork.
 Copyright remains with the respective rights holder. Retain this notice when
 distributing the project with the illustration. For unrelated uses, obtain
