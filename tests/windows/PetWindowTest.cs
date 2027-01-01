@@ -89,6 +89,11 @@ namespace CodexMonitor {
                     Check(w.Visible && area.Contains(w.Bounds) && motion.Enabled,"visible after legacy migration");
                     Check((style&0x08080008)==0x08080008,"non-activating layered and pinned");
                     CheckTaskbar(w,"after loading old taskbar preference");
+                    var menu=w.ContextMenuStrip;
+                    Check(menu!=null && Get<NotifyIcon>(w,"tray").ContextMenuStrip==menu,"pet and tray share the menu");
+                    foreach(ToolStripItem command in menu.Items)
+                        if(command.Text=="打开用量仪表盘")throw new Exception("redundant dashboard command");
+                    Check(menu.Items[0].Text=="刷新本机用量","refresh is the first action");
                     var current=Get<Reading>(w,"data");
                     Check(current!=null && current.left==61 && current.source=="account","account status including null forecast");
                     Check(current.agents.Length==2 && current.agents[1].label=="review" &&

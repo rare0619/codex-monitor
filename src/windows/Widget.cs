@@ -117,7 +117,6 @@ namespace CodexMonitor {
                 var area=Screen.FromPoint(savedPosition.Value).WorkingArea;
                 if(area.IntersectsWith(new Rectangle(savedPosition.Value,Size)))Location=Clamp(savedPosition.Value,area);
             }
-            menu.Items.Add("打开用量仪表盘",null,(s,e)=>OpenDashboard());
             menu.Items.Add("刷新本机用量",null,(s,e)=>RefreshData());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pin);
@@ -263,7 +262,7 @@ namespace CodexMonitor {
                 worker.Dashboard(true);
                 RefreshData();
             } catch(Exception){
-                if(!IsDisposed)tray.ShowBalloonTip(3000,"用量监视器","右侧面板暂时无法加载。可从托盘打开仪表盘。",ToolTipIcon.Warning);
+                if(!IsDisposed)tray.ShowBalloonTip(3000,"用量监视器","右侧面板暂时无法加载。单击托盘图标可打开仪表盘。",ToolTipIcon.Warning);
             }finally{opening=false;}
         }
         void OpenDashboard() {
@@ -272,10 +271,11 @@ namespace CodexMonitor {
                 panel.Activated+=(s,e)=>{if(Bounds.IntersectsWith(panel.Bounds))PinPet(false);};
                 panel.Deactivate+=(s,e)=>{if(!IsDisposed)PinPet(pin.Checked);};
                 panel.FormClosed+=(s,e)=>{if(!IsDisposed)PinPet(pin.Checked);};
-                panel.Show();
             }
+            if(!panel.Visible)panel.Show();
             if(panel.WindowState==FormWindowState.Minimized)panel.WindowState=FormWindowState.Normal;
             panel.BringToFront();panel.Activate();
+            RefreshData();
         }
         void RefreshData(){RefreshDataAt(clock.ElapsedMilliseconds);}
         void RefreshDataAt(long now) {

@@ -22,7 +22,7 @@ npm run install:plugin
 
 No npm dependencies are required. The build fetches a pinned Microsoft WebView2 SDK from NuGet. Keep the generated `dist/` directory in place because the CLI registers it as a local marketplace.
 
-Open a new conversation and ask Codex to show the quota widget, or run `& .\build\CodexMonitor.exe --show`. Hover for the forecast, click to open the dashboard, or right-click for display settings. Double-click the green token rate near the composer to open the usage panel.
+Open a new conversation and ask Codex to show the quota widget, or run `& .\build\CodexMonitor.exe --show`. Hover for the forecast, click the widget or tray icon to open the dashboard, or right-click for display settings. Double-click the green token rate near the composer to open the usage panel.
 
 The monitor restarts its collector after an unexpected exit or a prolonged stall. Reconnecting preserves the visibility preference. A manually hidden widget stays hidden until you show it again from the tray.
 
