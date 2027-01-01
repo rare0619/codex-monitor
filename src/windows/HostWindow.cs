@@ -21,6 +21,7 @@ namespace CodexMonitor {
         IntPtr current,checkedWindow;
         int pid,checkedPid;
         long retry;
+        internal int Generation {get;private set;}
         internal HostWindow():this(IsClient,FindSingle){}
         internal HostWindow(Func<int,bool> accepts,Func<IntPtr> discover){
             isClient=accepts;find=discover;
@@ -71,6 +72,7 @@ namespace CodexMonitor {
             Rectangle area;
             if(h==IntPtr.Zero || id<=0 || HasVisibleOwner(h) || !isClient(id)
               || !Bounds(h,out area) || area.Width<320*scale || area.Height<250*scale)return;
+            if(current!=h || pid!=id)Generation++;
             current=h;pid=id;
         }
         internal IntPtr Select(IntPtr foreground,float scale,long now){
@@ -84,10 +86,15 @@ namespace CodexMonitor {
                 checkedWindow=foreground;checkedPid=id;
                 if(foreground!=current)Consider(foreground,id,scale);
             }
-            if(current==IntPtr.Zero && now>=retry){
+            if(now>=retry){
                 retry=now+4000;
-                var single=find();
-                if(single!=IntPtr.Zero && GetWindowThreadProcessId(single,out id)!=0)Consider(single,id,scale);
+                // A replaced Electron window can remain alive but hidden.
+                // Preserve an intentionally minimized selection and never
+                // guess between multiple visible clients in the background.
+                if(current==IntPtr.Zero || (!IsIconic(current) && !Displayable(current))){
+                    var single=find();
+                    if(single!=IntPtr.Zero && GetWindowThreadProcessId(single,out id)!=0)Consider(single,id,scale);
+                }
             }
             return current;
         }

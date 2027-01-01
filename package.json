@@ -1,6 +1,6 @@
 {
   "name": "codex-monitor",
-  "version": "2.12.0",
+  "version": "2.12.1",
   "description": "A local Windows quota widget and usage dashboard for Codex Desktop, with WSL support.",
   "private": true,
   "license": "MIT",

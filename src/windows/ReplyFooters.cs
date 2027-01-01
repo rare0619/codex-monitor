@@ -413,7 +413,7 @@ namespace CodexMonitor {
         IntPtr host;
         Rectangle viewport;
         Slot slot;
-        int view,palette,epoch;
+        int view,palette,epoch,hostGeneration,pending;
         float scale;
         ReplyUsage[] turns;
         long scanAt,lastTick;
@@ -449,7 +449,8 @@ namespace CodexMonitor {
             }
             details.Clear();
         }
-        internal void Reset(){
+        internal void Reset(bool hostChanged=false){
+            if(hostChanged){hostGeneration++;scanning=following=false;}
             if(!timer.Enabled && host==IntPtr.Zero)return;
             timer.Stop();epoch++;host=IntPtr.Zero;turns=null;scanAt=0;previous=new List<ReplyLayout.Anchor>();Clear();
         }
@@ -461,7 +462,11 @@ namespace CodexMonitor {
             else if(previous.Count>0 && !following)Refresh(false);
         }
         async void Refresh(bool discover){
-            int token=epoch;
+            // One scan and one follow per host, with room for the old host
+            // to finish. Ordinary scrolling never releases the busy flags.
+            if(pending>=4)return;
+            pending++;
+            int token=epoch,generation=hostGeneration;
             var h=host;var rc=viewport;var area=slot;var dpi=scale;var data=turns;var old=previous;
             if(discover)scanning=true;else following=true;
             try{
@@ -469,7 +474,7 @@ namespace CodexMonitor {
                     var anchors=discover?ReplyLayout.Find(h,rc,area,dpi,data):old;
                     return ReplyLayout.Follow(anchors,rc,area,dpi);
                 });
-                if(disposed||token!=epoch||(!discover && previous!=old))return;
+                if(disposed||generation!=hostGeneration||token!=epoch||(!discover && previous!=old))return;
                 if(!HostWindow.Displayable(h)){Reset();return;}
                 if(discover)scanAt=Now+(result.Count==0?1150:4500);
                 else if(result.Count!=old.Count)scanAt=0;
@@ -491,11 +496,14 @@ namespace CodexMonitor {
                 }
                 lastTick=Now;
             }catch(Exception ex){
-                if(!disposed&&token==epoch&&(discover||previous==old)){
+                if(!disposed&&generation==hostGeneration&&token==epoch&&(discover||previous==old)){
                     Clear();previous=new List<ReplyLayout.Anchor>();scanAt=Now+600;
                     ReplyLayout.Report("unavailable "+ex.GetType().Name);
                 }
-            }finally{if(discover)scanning=false;else following=false;}
+            }finally{
+                pending--;
+                if(generation==hostGeneration){if(discover)scanning=false;else following=false;}
+            }
         }
         public void Dispose(){
             disposed=true;Reset();timer.Dispose();details.Dispose();foreach(var line in lines)line.Dispose();lines.Clear();

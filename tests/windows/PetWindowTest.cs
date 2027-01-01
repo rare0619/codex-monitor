@@ -14,6 +14,7 @@ namespace CodexMonitor {
         internal static readonly string Local=Path.GetFullPath(@"build\tests\pet-window");
         internal static readonly string Assets=Local, Dashboard=Path.Combine(Local,"dashboard.html"), Status=Path.Combine(Local,"status.json");
         internal static readonly AutoResetEvent ExitWidget=new AutoResetEvent(false),HideWidget=new AutoResetEvent(false),ShowWidget=new AutoResetEvent(false),OpenPanel=new AutoResetEvent(false);
+        internal static readonly AutoResetEvent Reconnect=new AutoResetEvent(false);
         internal static byte[] Resource(string name){return File.ReadAllBytes(Path.Combine("assets",name));}
         [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
@@ -154,8 +155,30 @@ namespace CodexMonitor {
                     Check(Shown(bubble) && motion.Interval==100,"animation off, hover instant");
                     HideWidget.Set();Poll(w);
                     Check(!w.Visible && !motion.Enabled && !Shown(bubble),"hidden stops drawing");
+                    int starts=worker.Starts;
+                    worker.Running=false;
+                    Reconnect.Set();Poll(w);
+                    Check(!w.Visible && !motion.Enabled && worker.Starts==starts+1,"reconnect restores a missing collector without unhiding the pet");
+                    Reconnect.Set();Poll(w);
+                    Check(worker.Starts==starts+1 && !w.Visible,"repeated connection does not duplicate a running collector");
                     ShowWidget.Set();Poll(w);
                     Check(w.Visible && motion.Enabled,"show resumes");
+                    var location=w.Location;
+                    w.Hide();Reconnect.Set();Poll(w);
+                    Check(w.Visible && w.Location==location && motion.Enabled,"lost visible window restored on reconnect");
+                    var supervise=typeof(Widget).GetMethod("Supervise",BindingFlags.NonPublic|BindingFlags.Instance);
+                    Action<long> tick=ms=>supervise.Invoke(w,new object[]{ms});
+                    worker.Stalled=true;
+                    tick(10000);tick(19000);
+                    Check(worker.Running,"give the collector time to wake up");
+                    worker.Stalled=false;tick(23000);
+                    worker.Stalled=true;tick(25000);tick(40001);tick(41000);
+                    Check(worker.Starts==starts+2 && worker.Running,"a stalled worker is replaced");
+                    worker.Running=false;tick(41100);
+                    Check(worker.Starts==starts+2,"rapid failure backs off");
+                    tick(44000);
+                    Check(worker.Starts==starts+3,"retry after backoff");
+                    worker.Ready=true;tick(44100);
                     CheckTaskbar(w,"after hide/show");
                     var s=serializer.Deserialize<int[]>(File.ReadAllText(prefs));
                     Check(s.Length==7&&s[3]==0&&s[4]==186&&s[5]==0&&s[6]==1,"settings remembered");
@@ -185,11 +208,13 @@ namespace CodexMonitor {
         internal void PollQuota(){QuotaPolls++;}
         internal SessionNotice[] Notices{get{return null;}}
         internal void Acknowledge(SessionNotice item){}
-        internal bool Running{get{return true;}}
+        internal int Starts;
+        internal bool Running,Ready,Stalled;
+        internal void StopStalled(){Running=Stalled=false;}
         internal bool VisibleTab{get{return false;}}
         internal Reading CurrentReading{get{return new Reading{received=Environment.TickCount};}}
         internal void Theme(string t){}
-        internal void Refresh(){}
+        internal void Refresh(){if(!Running){Starts++;Running=true;Ready=true;}}
         internal void Dashboard(bool b){}
         public void Dispose(){}
     }

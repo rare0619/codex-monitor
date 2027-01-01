@@ -30,7 +30,7 @@ namespace CodexMonitor {
         Slot? slot;
         long retry,validUntil,requestedAt;
         bool checkingMiss;
-        int view,requestedView;
+        int view,requestedView,hostGeneration,probes;
         Task<Slot?> request;
         Rectangle requestedArea;
         IntPtr requestedWindow;
@@ -74,7 +74,7 @@ namespace CodexMonitor {
             set{theme=value;previous=null;Save();}
         }
         internal SpeedBar(Func<Reading> source,float scale,Action<IntPtr> showPanel,HostWindow tracker=null) {
-            windows=tracker??new HostWindow();
+            windows=tracker??new HostWindow();hostGeneration=windows.Generation;
             target=new RateTarget(()=>{
                 var current=read();
                 if(current!=null && current.view==view && Now<validUntil && ActiveBar && locked && visible && host!=IntPtr.Zero && host==GetForegroundWindow()
@@ -104,8 +104,11 @@ namespace CodexMonitor {
             Conceal();
             previous=null;
         }
-        void SuspendMeter(){
-            footers.Reset();HideMeter();slot=null;viewport=Rectangle.Empty;requestedWindow=IntPtr.Zero;validUntil=0;checkingMiss=false;
+        void SuspendMeter(bool hostChanged=false){
+            // UI Automation calls against a closing window may not return.
+            // Keep the single pending probe on ordinary view/layout changes.
+            if(hostChanged)request=null;
+            footers.Reset(hostChanged);HideMeter();slot=null;viewport=Rectangle.Empty;requestedWindow=IntPtr.Zero;validUntil=0;checkingMiss=false;
         }
         void GetSlot(Rectangle rc,IntPtr hwnd,long now){
             if(viewport!=rc){
@@ -132,12 +135,15 @@ namespace CodexMonitor {
                 }
                 request=null;
             }
-            // Only one asynchronous geometry request at a time, never block the UI.
-            if(request==null && now>=retry){
+            // Allow one replacement beside a stranded old-host probe. Never
+            // accumulate an unbounded queue when switching windows repeatedly.
+            if(request==null && now>=retry && System.Threading.Volatile.Read(ref probes)<2){
                 requestedArea=rc;requestedWindow=hwnd;requestedView=view;requestedAt=now;
+                System.Threading.Interlocked.Increment(ref probes);
                 request=Task.Run<Slot?>(()=>{
                     try{return ComposerLayout.Probe(hwnd,rc,zoom);}
                     catch(Exception){return null;}
+                    finally{System.Threading.Interlocked.Decrement(ref probes);}
                 });
             }
         }
@@ -156,8 +162,8 @@ namespace CodexMonitor {
             if(!ActiveBar&&!ActiveFooters){SuspendMeter();return;}
             long now=Now;
             IntPtr h=windows.Select(GetForegroundWindow(),zoom,now);
-            if(host!=h){
-                SuspendMeter();host=h;FollowWindow(h);
+            if(host!=h || hostGeneration!=windows.Generation){
+                SuspendMeter(true);host=h;hostGeneration=windows.Generation;FollowWindow(h);
             }
             Rectangle rc;
             if(!HostWindow.Bounds(h,out rc)||rc.Width<320*zoom||rc.Height<250*zoom){

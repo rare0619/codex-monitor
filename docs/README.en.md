@@ -24,6 +24,8 @@ No npm dependencies are required. The build fetches a pinned Microsoft WebView2 
 
 Open a new conversation and ask Codex to show the quota widget, or run `& .\build\CodexMonitor.exe --show`. Hover for the forecast, click to open the dashboard, or right-click for display settings. Double-click the green token rate near the composer to open the usage panel.
 
+The monitor restarts its collector after an unexpected exit or a prolonged stall. Reconnecting preserves the visibility preference. A manually hidden widget stays hidden until you show it again from the tray.
+
 ## What the numbers mean
 
 The reply footer and composer include subagent work linked to the same root turn. Hover over either combined reading to see each agent’s input, output, total tokens, cache hit rate and estimated cost. Large groups cycle through multiple pages. Combined speed uses the parent turn’s elapsed time. Cache hit rate uses the sum of cached reads divided by total input. Unlinked requests stay separate, and combined readings never add records to the usage ledger.

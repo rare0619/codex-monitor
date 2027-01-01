@@ -18,6 +18,7 @@ Codex Monitor 根据本机记录计算用量。默认的 Codex 目录是 `%USERP
 | 文件 | 内容 |
 | --- | --- |
 | `monitor.sqlite` 及其 WAL 文件 | 请求、额度、轮次和错误事件，包含项目末级名、匿名化标识等 |
+| `collector-exit.txt` | 最近一次异常退出的采集进程时间和退出码，仅在重新启动该进程时写入 |
 | `session-notices.json` | 跳转所需的线程、轮次、主机、状态和确认记录，不保存显示标题 |
 | `official-prices.json` | 通过校验的官网文字 Token 价目和同步时间 |
 | `status.json`、`data.js` | 浮窗状态和仪表盘快照 |

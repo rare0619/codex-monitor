@@ -7,7 +7,7 @@ const { summarize } = require('./metrics.cjs');
 const { liveMeter } = require('./active-turn.cjs');
 const { historyReader, combine } = require('./wsl-history.cjs');
 const { openStore } = require('./storage.cjs');
-const { servePanel, pack } = require('./panel.cjs');
+const { servePanel, packStream } = require('./panel.cjs');
 const pricing = require('./prices.cjs');
 const { createPriceSync, watchPrices } = require('./price-sync.cjs');
 const { watchQuota } = require('./quota-sync.cjs');
@@ -140,12 +140,14 @@ async function update(force) {
   if (!dry) {
     fs.mkdirSync(target, { recursive: true });
     data.turns = store.ledger(data.turns);
-    if (panel) panel.set(data);
     // A compressed export supports offline file previews; SQLite is the source of history.
+    let packed;
     if (first || force || !watch || Date.now() - lastExport > (dashboardOpen ? 6000 : 60000)) {
-      replace('data.js', 'window.loadMonitor("' + pack(data).toString('base64') + '");\n');
+      packed = await packStream(data);
+      replace('data.js', 'window.loadMonitor("' + packed.toString('base64') + '");\n');
       lastExport = Date.now();
     }
+    panel?.set(data, packed);
     replace('status.json', JSON.stringify({ at: data.at, today: data.today, ...data.quota }));
   }
   first = false;
@@ -186,15 +188,19 @@ async function run(force = false) {
   }
   try {
     await update(force);
+    // Report progress even on an idle chat. A successful scan is independent
+    // of quota availability, window visibility and the active thread.
+    if (parent && desktop && watch) process.stdout.write('scan-ok\n');
   } catch (e) {
     console.error(e.message);
     if (!watch || first) {
       process.exitCode = 1;
-      if (desktop) process.stdin.destroy();
+      if (desktop && parent) process.exit(1);
       return;
     }
+  } finally {
+    busy = false;
   }
-  busy = false;
   if (again) {
     again = false;
     return run(true);

@@ -74,13 +74,30 @@ namespace CodexMonitor {
                 Check(Above(speed.Handle,h)&&Above(footer.Handle,h),"can follow a pinned host");
                 host.TopMost=false;update();footer.Move(pos);
                 Check((GetWindowLong(speed.Handle,-20)&8)==0 && (GetWindowLong(footer.Handle,-20)&8)==0,"unpin both layers with client");
+                var restart=new HostWindow(id=>id==pid,()=>other.Handle);
+                Check(restart.Select(h,1f,100)==h,"select original client");
                 host.Hide();update();footer.Move(pos);
                 Check(!IsWindowVisible(speed.Handle)&&!IsWindowVisible(footer.Handle),"hide removes layers");
+                using(var replacement=new SpeedBar(()=>null,1f,hwnd=>{},restart)){
+                    ((Timer)typeof(SpeedBar).GetField("follow",Private).GetValue(replacement)).Stop();
+                    Seed(replacement,clip,slot,h);
+                    var probe=typeof(SpeedBar).GetField("request",Private);
+                    var blocked=new System.Threading.Tasks.TaskCompletionSource<Slot?>();
+                    probe.SetValue(replacement,blocked.Task);
+                    Check(restart.Select(IntPtr.Zero,1f,4200)==other.Handle,"hidden old host yields to unique visible replacement");
+                    typeof(SpeedBar).GetMethod("UpdateBar",Private).Invoke(replacement,null);
+                    Check(probe.GetValue(replacement)==null,"replacement detaches blocked old UIA probe");
+                    blocked.SetResult(slot);
+                    Check(typeof(SpeedBar).GetField("slot",Private).GetValue(replacement)==null,"late result cannot restore old slot");
+                }
                 host.Show();other.BringToFront();field.Focus();
                 Seed(speed,clip,slot,h);update();footer.Present(image,pos);
                 Check(IsWindowVisible(speed.Handle)&&IsWindowVisible(footer.Handle),"show restores readings");
                 Check(Above(other.Handle,speed.Handle)&&Above(other.Handle,footer.Handle),"restoring in background does not cover another active window");
+                var minimized=new HostWindow(id=>id==pid,()=>other.Handle);
+                Check(minimized.Select(h,1f,100)==h,"selected before minimize");
                 host.WindowState=FormWindowState.Minimized;update();footer.Move(pos);
+                Check(minimized.Select(IntPtr.Zero,1f,4200)==h,"minimize does not retarget another window");
                 Check(!IsWindowVisible(speed.Handle)&&!IsWindowVisible(footer.Handle),"minimize removes layers");
                 host.WindowState=FormWindowState.Normal;
                 Seed(speed,clip,slot,h);update();Check(IsWindowVisible(speed.Handle),"restore visible");

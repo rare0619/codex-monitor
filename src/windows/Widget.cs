@@ -79,8 +79,9 @@ namespace CodexMonitor {
         System.Threading.Tasks.Task<bool> selectTab;
         Point? origin;
         Point start;
-        bool dragging,refreshing,failed,waiting,overPet;
-        long lastWrite, lastMinute;
+        bool dragging,refreshing,failed,overPet;
+        long lastWrite,lastMinute,retryAt,stalledSince;
+        int restartDelay=2000;
         protected override bool ShowWithoutActivation {get{return true;}}
         static long Now {get{return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}}
         internal Widget(bool passive) {
@@ -175,7 +176,7 @@ namespace CodexMonitor {
             Shown+=(s,e)=>{
                 if(passive&&!restorePet)Hide();
                 else if(!passive){restorePet=true;SaveSettings();}
-                Check();RefreshData();timer.Start();
+                Check();timer.Start();
             };
         }
         void PinPet(bool pinned){
@@ -202,8 +203,9 @@ namespace CodexMonitor {
         void DisplayPet(bool value){
             restorePet=value;
             if(value){
+                Location=Clamp(Location,Screen.FromRectangle(Bounds).WorkingArea);
                 if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
-                Show();PinPet(pin.Checked);firstDraw=true;PaintPet();
+                Show();PinPet(pin.Checked);motion.Start();firstDraw=true;PaintPet();
             }else Hide();
             SaveSettings();
         }
@@ -275,18 +277,41 @@ namespace CodexMonitor {
             if(panel.WindowState==FormWindowState.Minimized)panel.WindowState=FormWindowState.Normal;
             panel.BringToFront();panel.Activate();
         }
-        void RefreshData() {
-            try {worker.Refresh();failed=false;refreshing=true;waiting=true;}
-            catch(Exception) {failed=true;refreshing=false;waiting=false;}
+        void RefreshData(){RefreshDataAt(clock.ElapsedMilliseconds);}
+        void RefreshDataAt(long now) {
+            if(!worker.Running){
+                retryAt=now+restartDelay;
+                restartDelay=Math.Min(60000,restartDelay*2);
+            }
+            try {worker.Refresh();failed=false;refreshing=true;}
+            catch(Exception) {failed=true;refreshing=false;}
             firstDraw=true;
+        }
+        void Supervise(long now){
+            if(!worker.Running){
+                stalledSince=0;
+                if(!failed){failed=true;refreshing=false;firstDraw=true;}
+                if(now>=retryAt)RefreshDataAt(now);
+                return;
+            }
+            // The first tick after a long sleep may precede the child's first
+            // successful scan. Allow it time to resume before replacing it.
+            if(worker.Stalled){
+                if(stalledSince==0)stalledSince=now;
+                else if(now-stalledSince>=15000){worker.StopStalled();stalledSince=0;}
+                return;
+            }
+            stalledSince=0;
+            if(worker.Ready){retryAt=0;restartDelay=2000;}
         }
         void Check() {
             if(Program.ExitWidget.WaitOne(0)){Close();return;}
             UpdateTheme();
             if(Program.HideWidget.WaitOne(0))DisplayPet(false);
-            if(Program.ShowWidget.WaitOne(0))DisplayPet(true);
+            bool reconnect=Program.Reconnect.WaitOne(0);
+            if(Program.ShowWidget.WaitOne(0)||(reconnect && restorePet))DisplayPet(true);
+            Supervise(clock.ElapsedMilliseconds);
             if(Program.OpenPanel.WaitOne(0))OpenDashboard();
-            if(waiting && !failed && !worker.Running){failed=true;refreshing=false;firstDraw=true;}
             try {
                 long stamp=File.GetLastWriteTimeUtc(Program.Status).Ticks;
                 if(stamp!=lastWrite && File.Exists(Program.Status)) {
@@ -295,6 +320,7 @@ namespace CodexMonitor {
                     using(var reader=new StreamReader(f))r=serializer.Deserialize<Reading>(reader.ReadToEnd());
                     if(r!=null && r.at>0) {
                         data=r;lastWrite=stamp;refreshing=false;
+                        if(worker.Running)failed=false;
                         tray.Text="Codex · 白龙周额度";
                         if(panel!=null && !panel.IsDisposed)panel.RefreshSnapshot();
                         if(sidePanel!=null && !sidePanel.IsDisposed)sidePanel.RefreshSnapshot();

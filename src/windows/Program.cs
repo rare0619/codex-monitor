@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Codex Monitor")]
 [assembly: AssemblyProduct("Codex Monitor for Windows")]
-[assembly: AssemblyVersion("2.12.0.0")]
+[assembly: AssemblyVersion("2.12.1.0")]
 
 namespace CodexMonitor {
     static class Program {
@@ -21,7 +21,7 @@ namespace CodexMonitor {
         internal static readonly string Status = Path.Combine(Local, "status.json");
         internal static readonly string Dashboard = Path.Combine(Assets, "dashboard.html");
         internal static EventWaitHandle OpenPanel;
-        internal static EventWaitHandle ShowWidget, HideWidget, ExitWidget;
+        internal static EventWaitHandle ShowWidget, HideWidget, ExitWidget, Reconnect;
         static readonly string Key = InstanceKey();
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
@@ -107,6 +107,7 @@ namespace CodexMonitor {
                 using(ShowWidget=new EventWaitHandle(false,EventResetMode.AutoReset,Key+".Show"))
                 using(HideWidget=new EventWaitHandle(false,EventResetMode.AutoReset,Key+".Hide"))
                 using(ExitWidget=new EventWaitHandle(false,EventResetMode.AutoReset,Key+".Exit"))
+                using(Reconnect=new EventWaitHandle(false,EventResetMode.AutoReset,Key+".Reconnect"))
                 using(var guard=new Mutex(false,Key)) {
                     bool owned;
                     try { owned=guard.WaitOne(0); } catch(AbandonedMutexException){owned=true;}
@@ -114,7 +115,7 @@ namespace CodexMonitor {
                     bool agent=Array.IndexOf(args,"--agent")>=0;
                     bool status=Array.IndexOf(args,"--status")>=0;
                     if(!owned){
-                        if(!status&&!agent) (hide?HideWidget:exit?ExitWidget:Array.IndexOf(args,"--show")>=0?ShowWidget:OpenPanel).Set();
+                        if(!status) (hide?HideWidget:exit?ExitWidget:agent?Reconnect:Array.IndexOf(args,"--show")>=0?ShowWidget:OpenPanel).Set();
                         return 0;
                     }
                     try {
@@ -137,6 +138,15 @@ namespace CodexMonitor {
     sealed class Collector : IDisposable {
         Process process;
         internal bool Running {get{return process!=null && !process.HasExited;}}
+        volatile int lastScan;
+        internal volatile bool Ready;
+        internal bool Stalled {get{return Running && unchecked((uint)(Environment.TickCount-lastScan))>180000;}}
+        internal void StopStalled(){
+            // Only the collector launched by this monitor is eligible.
+            if(!Stalled)return;
+            try{process.Kill();}
+            catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        }
         string appearance="system";
         bool active;
         internal volatile bool VisibleTab;
@@ -151,7 +161,8 @@ namespace CodexMonitor {
         }
         void OnReport(object sender,DataReceivedEventArgs e){
             if(!ReferenceEquals(sender,process))return;
-            if(e.Data==null){VisibleTab=false;reading=null;return;}
+            if(e.Data==null){VisibleTab=false;reading=null;Notices=null;return;}
+            if(e.Data=="scan-ok"){lastScan=Environment.TickCount;Ready=true;return;}
             if(e.Data=="visible"||e.Data=="hidden"){VisibleTab=e.Data=="visible";return;}
             if(e.Data.StartsWith("notices ",StringComparison.Ordinal)){
                 try{Notices=decoder.Deserialize<SessionNotice[]>(e.Data.Substring(8));}
@@ -215,7 +226,19 @@ namespace CodexMonitor {
         }
         internal void Refresh() {
             if(Running) {process.StandardInput.WriteLine("refresh");process.StandardInput.Flush();return;}
-            if(process!=null)process.Dispose();
+            if(process!=null){
+                var old=process;
+                process=null;
+                try{
+                    // Keep just the most recent unexpected exit, without raw stderr or paths.
+                    File.WriteAllText(Path.Combine(Program.Local,"collector-exit.txt"),
+                        old.ExitTime.ToUniversalTime().ToString("o")+" 0x"+old.ExitCode.ToString("X8"));
+                }catch(IOException){}catch(UnauthorizedAccessException){}catch(InvalidOperationException){}
+                catch(System.ComponentModel.Win32Exception){}
+                old.Dispose();
+            }
+            Ready=false;lastScan=Environment.TickCount;
+            VisibleTab=false;Notices=null;reading=null;
             var settings=new ProcessStartInfo(Program.NodeExe(),"monitor.cjs --watch --windows --parent="+Process.GetCurrentProcess().Id){
                 WorkingDirectory=Program.Assets, UseShellExecute=false,CreateNoWindow=true,
                 WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardError=true,RedirectStandardOutput=true,
@@ -228,8 +251,6 @@ namespace CodexMonitor {
             string cli=DesktopCli();
             if(cli!=null)settings.EnvironmentVariables["CODEX_APP_RUNTIME_CLI_PATH"]=cli;
             process=Process.Start(settings);
-            VisibleTab=false;
-            reading=null;
             process.OutputDataReceived+=OnReport;
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();

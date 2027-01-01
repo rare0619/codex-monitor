@@ -1363,7 +1363,7 @@ if (iframe) {
     id: 1,
     method: 'ui/initialize',
     params: {
-      appInfo: { name: 'codex-monitor', version: '2.12.0' },
+      appInfo: { name: 'codex-monitor', version: '2.12.1' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     },
