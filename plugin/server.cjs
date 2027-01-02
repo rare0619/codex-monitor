@@ -3,12 +3,13 @@ const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
 const { spawn } = require('node:child_process');
-const root = path.resolve(
-  __dirname,
-  'bin',
-  process.env.CODEX_MONITOR_ROOT ||
-    path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'CodexMonitor'),
+const defaultRoot = path.join(
+  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+  'CodexMonitor',
 );
+const configuredRoot = process.env.CODEX_MONITOR_ROOT?.trim();
+const root = path.resolve(__dirname, 'bin', configuredRoot || defaultRoot);
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const node24 = path.join(
   os.homedir(),
   '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe',
@@ -39,27 +40,35 @@ function serve() {
   const { pack } = require('./lib/panel.cjs');
   require('./lib/turns.cjs');
   const card = fs.readFileSync(path.join(__dirname, 'card.html'), 'utf8');
-  const version = require('./plugin.json').version;
-  // Stdio launchers can omit CODEX_HOME. Respect the active plugin cache's
-  // profile rather than silently reading the user's default profile.
-  const installed = path.resolve(process.env.PLUGIN_ROOT || __dirname);
+  const { name, version } = require('./plugin.json');
+  // Require the running server itself to be installed under the active profile.
+  // A development launch may inherit PLUGIN_ROOT from a different connection.
+  const installed = path.resolve(__dirname);
   const cache = path.resolve(installed, '../../..');
   const profile =
-    path.basename(cache) === 'cache' && path.basename(path.dirname(cache)) === 'plugins'
+    path.basename(cache).toLowerCase() === 'cache' &&
+    path.basename(path.dirname(cache)).toLowerCase() === 'plugins' &&
+    path.basename(path.dirname(installed)) === name
       ? path.resolve(cache, '../..')
       : undefined;
-  const home = process.env.CODEX_HOME || profile || path.join(os.homedir(), '.codex');
-  const folder = root && path.join(root, 'local');
-  const monitorPref = folder && path.join(folder, 'monitor-on-connect.json');
-  const localProfile =
-    profile && path.resolve(home).toLowerCase() === path.resolve(os.homedir(), '.codex').toLowerCase();
+  const defaultHome = path.join(os.homedir(), '.codex');
+  const home = path.resolve(process.env.CODEX_HOME || profile || defaultHome);
+  const localProfile = samePath(home, defaultHome);
+  const separateRoot = configuredRoot && path.isAbsolute(configuredRoot) && !samePath(root, defaultRoot);
+  const installedHere =
+    profile &&
+    samePath(profile, home) &&
+    (!process.env.PLUGIN_ROOT || samePath(process.env.PLUGIN_ROOT, installed));
+  // Custom Codex homes get their own data and mutex even without overrides.
+  const dataRoot = localProfile || separateRoot ? root : path.join(home, 'codex-monitor');
+  const folder = installedHere && dataRoot ? path.join(dataRoot, 'local') : null;
+  let attached = false;
   function autoAttach() {
-    // An explicit preference enables the desktop collector on this user's plugin connection.
-    if (!localProfile || !monitorPref) return;
-    try {
-      if (JSON.parse(fs.readFileSync(monitorPref, 'utf8')).enabled === true)
-        windowAction('agent').catch(() => {});
-    } catch {}
+    // One passive start per stdio connection. A duplicate initialization must
+    // not undo a hide or exit request made on this connection.
+    if (!folder || attached) return;
+    attached = true;
+    windowAction('agent').catch(() => {});
   }
   const uri = 'ui://codex-monitor/usage-v2.html',
     mimeType = 'text/html;profile=mcp-app';
@@ -180,14 +189,10 @@ function serve() {
       name: 'monitor_window',
       title: '管理本机采集和显示',
       description:
-        'panel 只启动后台侧栏数据服务。show 打开浮窗，dashboard 仅用于明确要求的独立窗口，hide 隐藏浮窗，exit 退出监视器。只查数字时无需此工具。',
+        '插件连接时自动启动后台采集。panel 只启动后台侧栏数据服务。show 打开浮窗，dashboard 仅用于明确要求的独立窗口，hide 隐藏浮窗，exit 退出监视器，下次连接时重新启动。只查数字时无需此工具。',
       inputSchema: object(
         {
           action: { type: 'string', enum: ['panel', 'show', 'dashboard', 'hide', 'exit'] },
-          onConnect: {
-            type: 'boolean',
-            description: '是否在下次加载插件时自动启动后台采集和速率条。仅在用户要求变更时设置。',
-          },
         },
         ['action'],
       ),
@@ -195,27 +200,26 @@ function serve() {
     },
   ];
   let snapshot, loading, expires;
-  const checkPrices =
-    profile && folder
-      ? watchPrices(folder, (sheet) => {
-          pricing.setSheet(sheet);
-          snapshot = null;
-        })
-      : null;
+  const checkPrices = folder
+    ? watchPrices(folder, (sheet) => {
+        pricing.setSheet(sheet);
+        snapshot = null;
+      })
+    : null;
   async function read() {
     checkPrices?.();
     if (snapshot && !snapshot.diag.syncing && Date.now() - snapshot.at < 15000) return snapshot;
     if (loading) return loading;
     loading = (async () => {
-      let batch = localProfile && folder ? readStore(folder, home) : null;
-      if (!batch && localProfile && folder) {
+      let batch = folder ? readStore(folder, home) : null;
+      if (!batch && folder) {
         // A stopped collector must not make already imported WSL history disappear.
         batch = readStore(folder, home, Infinity);
         if (batch) batch.diag.cached = true;
       }
       if (!batch) {
         batch = await scan(home);
-        if (localProfile) {
+        if (folder && localProfile) {
           batch = combine(batch, await historyReader()());
         }
       }
@@ -235,11 +239,12 @@ function serve() {
   function windowAction(action) {
     return new Promise((resolve, reject) => {
       if (process.platform !== 'win32') return reject(Error('桌面浮窗需要 Windows。'));
-      fs.mkdirSync(root, { recursive: true });
+      if (profile && !installedHere) return reject(Error('插件安装目录与当前 Codex 配置不匹配。'));
+      fs.mkdirSync(dataRoot, { recursive: true });
       const app = path.join(__dirname, 'bin', 'CodexMonitor.exe');
       const child = spawn(app, ['--' + action], {
-        cwd: root,
-        env: { ...process.env, CODEX_HOME: home, CODEX_MONITOR_ROOT: root },
+        cwd: dataRoot,
+        env: { ...process.env, CODEX_HOME: home, CODEX_MONITOR_ROOT: dataRoot },
         detached: true,
         stdio: 'ignore',
         windowsHide: false,
@@ -292,10 +297,6 @@ function serve() {
     }
     if (name === 'monitor_window') {
       if (!a.action) throw Error('请选择窗口操作。');
-      if (localProfile && monitorPref && a.onConnect !== undefined) {
-        fs.mkdirSync(folder, { recursive: true });
-        fs.writeFileSync(monitorPref, JSON.stringify({ enabled: a.onConnect }));
-      }
       if (a.action === 'panel') {
         await windowAction('agent');
         return result({ action: 'panel', message: '已请求启动本机后台统计。' });

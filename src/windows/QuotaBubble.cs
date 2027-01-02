@@ -47,7 +47,7 @@ namespace CodexMonitor {
                 m.title=expired?"等新的额度读数":failed?"暂时没读到额度":"正在看周额度";
                 m.forecast=failed?"采集暂停了，右键可以刷新。":expired?"上个周期已结束，等下一次更新。":"等拿到读数，水晶球就会亮起来。";
                 m.budget=data==null?"正在汇总本机用量…":"今日用量  "+InlineMeter.Count(data.today)+" Token";
-                m.reset="单击我，查看完整用量";
+                m.reset="单击我，打开用量侧栏";
                 return m;
             }
             m.title=old?"上次还剩":"本周还剩";

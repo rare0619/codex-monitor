@@ -5,21 +5,44 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace CodexMonitor {
-    // This code runs only for a user's double click. Do not press any keys,
-    // access the clipboard, look at the conversation or modify the host.
+    // Only a direct user action can bring the selected client to the front.
     sealed class SidePanel:IWin32Window {
         [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+        [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
         [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr hwnd,out Rectangle rc);
         [DllImport("user32.dll")]static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
-        [DllImport("user32.dll")]static extern bool IsWindow(IntPtr hwnd);
         [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);
         readonly float scale;
         public IntPtr Handle{get;private set;}
-        internal SidePanel(IntPtr hwnd,float dpi) {Handle=hwnd;scale=dpi;}
-        internal bool Current {get{return GetForegroundWindow()==Handle && !IsIconic(Handle);}}
-        internal bool Alive {get{return IsWindow(Handle);}}
-        internal bool Attached {get{return IsWindowVisible(Handle) && !IsIconic(Handle);}}
+        readonly int ownerPid;
+        internal SidePanel(IntPtr hwnd,float dpi) {
+            Handle=hwnd;scale=dpi;
+            GetWindowThreadProcessId(hwnd,out ownerPid);
+        }
+        internal bool Current {get{return GetForegroundWindow()==Handle && Attached;}}
+        internal bool Alive {get{
+            int id;
+            return ownerPid!=0 && GetWindowThreadProcessId(Handle,out id)!=0 && id==ownerPid;
+        }}
+        internal bool Attached {get{return Alive && HostWindow.Displayable(Handle);}}
+        internal async System.Threading.Tasks.Task<bool> PrepareForClick(){
+            if(!Alive || !IsWindowVisible(Handle))return false;
+            var previous=GetForegroundWindow();
+            if(IsIconic(Handle)){
+                ShowWindowAsync(Handle,9); // SW_RESTORE
+                for(int i=0;i<20 && Alive && IsIconic(Handle);i++)
+                    await System.Threading.Tasks.Task.Delay(25);
+            }
+            if(Current)return true;
+            if(!Attached)return false;
+            // Windows may deny foreground activation. An owned, non-activating
+            // dock can still follow the validated client in the background.
+            if(GetForegroundWindow()==previous)SetForegroundWindow(Handle);
+            return Attached;
+        }
         Rectangle Client(){
             Rectangle rect;Point start=Point.Empty;
             if(!GetClientRect(Handle,out rect)||!ClientToScreen(Handle,ref start))return Rectangle.Empty;

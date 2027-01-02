@@ -43,7 +43,7 @@ namespace CodexMonitor {
         readonly byte[] artwork=Program.Resource(Crystal.Artwork);
         readonly PetMotion animation=new PetMotion();
         Crystal pet;
-        bool restorePet,firstDraw=true;
+        bool restorePet=true,firstDraw=true;
         bool dark;
         string lastBubble;
         int lastFrame;
@@ -84,7 +84,7 @@ namespace CodexMonitor {
         int restartDelay=2000;
         protected override bool ShowWithoutActivation {get{return true;}}
         static long Now {get{return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}}
-        internal Widget(bool passive) {
+        internal Widget(bool passive,HostWindow tracker=null) {
             sessions=new SessionBubbles(OpenThread);
             Text="Codex 周额度 · 白龙";
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -94,7 +94,7 @@ namespace CodexMonitor {
             AutoScaleMode=AutoScaleMode.None;
             Cursor=Cursors.Hand;
             using(var g=CreateGraphics())scale=g.DpiX/96f;
-            speed=new SpeedBar(()=>worker.CurrentReading,scale,OpenSidePanel);
+            speed=new SpeedBar(()=>worker.CurrentReading,scale,OpenSidePanel,tracker);
             UpdateTheme();
             Point? savedPosition=null;
             try {
@@ -105,7 +105,7 @@ namespace CodexMonitor {
                     pin.Checked=saved[2]!=0;
                     // Slot 3 used to force a taskbar entry. Never restore that flag.
                     if(saved.Length>=6)animated.Checked=saved[5]!=0;
-                    restorePet=saved.Length>=7&&saved[6]!=0;
+                    if(saved.Length>=7)restorePet=saved[6]!=0;
                     // Keep the lower right corner of the original quota card.
                     savedPosition=saved.Length>=5?new Point(saved[0],saved[1]):
                         new Point(saved[0]+(int)(334*scale)-Crystal.WidthAt((int)Math.Round(petSize*scale)),saved[1]+(int)((104-petSize)*scale));
@@ -167,7 +167,7 @@ namespace CodexMonitor {
             tray.Icon=Icon;
             tray.Text="Codex 周额度";
             tray.ContextMenuStrip=menu;
-            tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenDashboard();};
+            tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenSidePanel(IntPtr.Zero);};
             tray.Visible=true;
             timer.Tick+=(s,e)=>Check();
             motion.Interval=animated.Checked?40:100;
@@ -228,19 +228,27 @@ namespace CodexMonitor {
         }
         async void OpenSidePanel(IntPtr hwnd){
             if(opening||IsDisposed)return;
-            var side=new SidePanel(hwnd,scale);
-            if(!side.Current)return;
-            if(sidePanel!=null && !sidePanel.IsDisposed){
-                if(sidePanel.Side.Handle==hwnd){
-                    if(!sidePanel.Visible)sidePanel.Show(side);
-                    sidePanel.BringToFront();sidePanel.Activate();return;
-                }
-                sidePanel.Close();
-            }
             opening=true;
             try{
+                // Meter clicks already have a validated foreground owner. A
+                // pet/tray click can also come from outside the client.
+                bool fromWidget=hwnd==IntPtr.Zero;
+                if(fromWidget)hwnd=speed.PanelTarget();
+                if(hwnd==IntPtr.Zero){PanelHint();return;}
+                var side=new SidePanel(hwnd,scale);
+                if(fromWidget && !await side.PrepareForClick()){PanelHint();return;}
+                if(IsDisposed||(!fromWidget&&!side.Current))return;
+                if(side.Bounds.IsEmpty){PanelHint();return;}
+                if(sidePanel!=null && !sidePanel.IsDisposed){
+                    if(sidePanel.Side.Handle==hwnd && sidePanel.Side.Alive){
+                        if(!sidePanel.Visible)sidePanel.Show(side);
+                        if(side.Current){sidePanel.BringToFront();sidePanel.Activate();}
+                        return;
+                    }
+                    sidePanel.Close();
+                }
                 // A slow or inaccessible host must not hold up the local report.
-                if(selectTab==null||selectTab.IsCompleted){
+                if(side.Current && (selectTab==null||selectTab.IsCompleted)){
                     long end=Now+630;
                     selectTab=System.Threading.Tasks.Task.Run<bool>(()=>{
                         try{return side.SelectExistingTab(()=>Now<end && !IsDisposed);}
@@ -254,7 +262,7 @@ namespace CodexMonitor {
                         if(worker.VisibleTab && worker.Running)return;
                     }
                 }
-                if(IsDisposed||!side.Current||side.Bounds.IsEmpty)return;
+                if(IsDisposed||!side.Attached||(!fromWidget&&!side.Current)||side.Bounds.IsEmpty)return;
                 UpdateTheme();
                 sidePanel=new DashboardForm(RefreshData,Icon,theme,side);
                 sidePanel.FormClosed+=(s,e)=>worker.Dashboard(false);
@@ -262,8 +270,11 @@ namespace CodexMonitor {
                 worker.Dashboard(true);
                 RefreshData();
             } catch(Exception){
-                if(!IsDisposed)tray.ShowBalloonTip(3000,"用量监视器","右侧面板暂时无法加载。单击托盘图标可打开仪表盘。",ToolTipIcon.Warning);
+                if(!IsDisposed)tray.ShowBalloonTip(3000,"用量监视器","右侧面板暂时无法加载，请稍后重试。",ToolTipIcon.Warning);
             }finally{opening=false;}
+        }
+        void PanelHint(){
+            if(!IsDisposed)tray.ShowBalloonTip(3000,"用量监视器","请先打开或选中一个 Codex 对话窗口，再单击白龙。",ToolTipIcon.Info);
         }
         void OpenDashboard() {
             if(panel==null || panel.IsDisposed) {
@@ -349,7 +360,7 @@ namespace CodexMonitor {
             base.OnMouseUp(e);
             if(e.Button!=MouseButtons.Left || !origin.HasValue)return;
             Capture=false;origin=null;
-            if(dragging)SaveSettings();else OpenDashboard();
+            if(dragging)SaveSettings();else OpenSidePanel(IntPtr.Zero);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e){}

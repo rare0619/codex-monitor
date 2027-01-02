@@ -12,7 +12,7 @@ namespace CodexMonitor {
     // directory. They never move the physical pointer or send an input event.
     static class Program {
         internal static readonly string Local=Path.GetFullPath(@"build\tests\pet-window");
-        internal static readonly string Assets=Local, Dashboard=Path.Combine(Local,"dashboard.html"), Status=Path.Combine(Local,"status.json");
+        internal static readonly string Assets=Path.GetFullPath(@"build\sdk"), Dashboard=Path.Combine(Local,"dashboard.html"), Status=Path.Combine(Local,"status.json");
         internal static readonly AutoResetEvent ExitWidget=new AutoResetEvent(false),HideWidget=new AutoResetEvent(false),ShowWidget=new AutoResetEvent(false),OpenPanel=new AutoResetEvent(false);
         internal static readonly AutoResetEvent Reconnect=new AutoResetEvent(false);
         internal static byte[] Resource(string name){return File.ReadAllBytes(Path.Combine("assets",name));}
@@ -54,6 +54,49 @@ namespace CodexMonitor {
             w.DrawPet(false,1);
             if(!simulate)Check(w.PointsAtPet(leaves) && !w.PointsAtPet(enters),"animation off restores resting tail hits");
         }
+        static void WaitFor(Func<bool> ready,string reason){
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            while(!ready() && timer.ElapsedMilliseconds<5000){Application.DoEvents();Thread.Sleep(20);}
+            Check(ready(),reason);
+        }
+        static void SidebarClicks(string prefs){
+            // Exercise actual handlers with an off-screen test host. Never target
+            // the user's desktop client or send input to their windows.
+            File.WriteAllText(prefs,"[20,20,0,0,138,0,0]");
+            File.WriteAllText(Dashboard,"<html><body>Test panel</body></html>");
+            using(var host=new Form{StartPosition=FormStartPosition.Manual,ShowInTaskbar=false,
+                 FormBorderStyle=FormBorderStyle.None,Bounds=new Rectangle(-21800,-19000,1150,770)}){
+                int pid=System.Diagnostics.Process.GetCurrentProcess().Id;
+                host.Show();host.Activate();Application.DoEvents();
+                var tracker=new HostWindow(id=>id==pid,()=>host.Handle);
+                using(var w=new Widget(true,tracker)){
+                    w.Show();Application.DoEvents();
+                    var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var left=new MouseEventArgs(MouseButtons.Left,1,5,5,0);
+                    Action<bool> release=drag=>{
+                        typeof(Widget).GetField("origin",flags).SetValue(w,Point.Empty);
+                        typeof(Widget).GetField("dragging",flags).SetValue(w,drag);
+                        typeof(Widget).GetMethod("OnMouseUp",flags).Invoke(w,new object[]{left});
+                    };
+                    Func<DashboardForm> side=()=>Get<DashboardForm>(w,"sidePanel");
+                    release(true);
+                    Check(!Get<bool>(w,"opening") && side()==null && Get<DashboardForm>(w,"panel")==null,"drag does not open a window");
+                    release(false);
+                    WaitFor(()=>side()!=null && side().Visible,"single pet click opens the dock");
+                    var dock=side();
+                    Check(dock.Side.Handle==host.Handle && dock.Bounds==dock.Side.Bounds && !dock.ShowInTaskbar,"attached to the selected host");
+                    release(false);
+                    WaitFor(()=>!Get<bool>(w,"opening"),"second click completes");
+                    Check(side()==dock && dock.Visible,"second pet click reuses the dock");
+                    host.WindowState=FormWindowState.Minimized;
+                    Application.DoEvents();
+                    typeof(NotifyIcon).GetMethod("OnMouseClick",flags).Invoke(Get<NotifyIcon>(w,"tray"),new object[]{left});
+                    WaitFor(()=>host.WindowState!=FormWindowState.Minimized && !Get<bool>(w,"opening") && dock.Visible,"tray restores minimized host");
+                    Check(side()==dock && Get<DashboardForm>(w,"panel")==null,"no independent dashboard");
+                    w.Close();
+                }
+            }
+        }
         [STAThread]static int Main(string[] args){
             bool simulate=Array.IndexOf(args,"--simulate-pointer")>=0;
             SetProcessDPIAware();
@@ -68,6 +111,10 @@ namespace CodexMonitor {
             var area=Screen.PrimaryScreen.WorkingArea;
             var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string prefs=Path.Combine(Local,"widget.json");
+            if(Array.IndexOf(args,"--sidebar-only")>=0){
+                try{SidebarClicks(prefs);return 0;}
+                catch(Exception ex){Console.WriteLine(ex);return 2;}
+            }
             var serializer=new JavaScriptSerializer();
             var agents=new[]{
                 new {label="主代理",input=100,output=20,cached=(long?)75,total=120,hit=(double?)75,usd=(double?)0.01,missing=0},
@@ -204,6 +251,12 @@ namespace CodexMonitor {
                     w.Show();Application.DoEvents();
                     Check(!w.Visible&&!Get<System.Windows.Forms.Timer>(w,"motion").Enabled,"startup respects hidden preference");
                 }finally{w.Close();}
+                File.Delete(prefs);
+                using(var w=new Widget(true))try{
+                    w.Show();Application.DoEvents();
+                    Check(w.Visible && Get<Collector>(w,"worker").Running,"fresh install starts visibly without a switch");
+                }finally{w.Close();}
+                if(!simulate)SidebarClicks(prefs);
                 return 0;
             }catch(Exception e){Console.WriteLine(e);return 2;}
         }

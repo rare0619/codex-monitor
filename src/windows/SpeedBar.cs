@@ -97,6 +97,9 @@ namespace CodexMonitor {
             try{File.WriteAllText(settings,dx+","+dy+","+(ActiveBar?"1":"0")+","+(manual?"1":"0")+","+theme+","+(ActiveFooters?"1":"0"));}
             catch(IOException){}catch(UnauthorizedAccessException){}
         }
+        internal IntPtr PanelTarget(){
+            return windows.PanelTarget(GetForegroundWindow(),zoom,Now);
+        }
         internal void ResetLocation(){dx=dy=0;manual=false;ActiveBar=true;retry=0;Locked=true;Save();UpdateBar();}
         internal void HideMeter(){
             agentTip.Clear();

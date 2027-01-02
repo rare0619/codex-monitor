@@ -13,7 +13,7 @@ Codex Monitor 根据本机记录计算用量。默认的 Codex 目录是 `%USERP
 
 ## 存储位置
 
-默认目录为 `%LOCALAPPDATA%\CodexMonitor\local`。使用其他数据根目录时，将 `CODEX_MONITOR_ROOT` 设为**绝对路径**，程序在它下面创建 `local` 子目录。每个独立的 `CODEX_HOME` 应配套使用独立的数据根目录，避免不同配置共用同一个数据库。WSL 合并、已安装插件的缓存读取和连接时自动启动以默认 Codex 配置为准。
+默认目录为 `%LOCALAPPDATA%\CodexMonitor\local`。插件在连接时自动启动监视器。独立的 `CODEX_HOME` 默认使用其下的 `codex-monitor\local` 目录。可将 `CODEX_MONITOR_ROOT` 设为独立的**绝对路径**，程序在它下面创建 `local` 子目录。WSL 合并只用于默认 Codex 配置。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -23,7 +23,7 @@ Codex Monitor 根据本机记录计算用量。默认的 Codex 目录是 `%USERP
 | `official-prices.json` | 通过校验的官网文字 Token 价目和同步时间 |
 | `status.json`、`data.js` | 浮窗状态和仪表盘快照 |
 | `panel.json` | 带临时访问密钥的回环面板地址，请勿复制到聊天或工单 |
-| `widget.json`、`monitor-on-connect.json` | 位置、显示偏好及自动启动选项 |
+| `widget.json` | 位置、大小、动效和显示偏好 |
 
 退出监视器后再备份或清理数据。不要只复制运行中的 SQLite 主文件。清理插件数据不影响原始 Codex 日志，再次启动可能从原始日志重建历史。
 

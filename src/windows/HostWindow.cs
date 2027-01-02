@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -11,20 +12,22 @@ namespace CodexMonitor {
         struct Rect{public int Left,Top,Right,Bottom;}
         [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+        delegate bool EnumWindow(IntPtr h,IntPtr state);
+        [DllImport("user32.dll")]static extern bool EnumWindows(EnumWindow visit,IntPtr state);
         [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,uint relation);
         [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
         [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr h,out Rect bounds);
         [DllImport("user32.dll")]static extern bool ClientToScreen(IntPtr h,ref Point location);
         [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr h,int attribute,out int value,int bytes);
         readonly Func<int,bool> isClient;
-        readonly Func<IntPtr> find;
+        readonly Func<IntPtr> find,findForClick;
         IntPtr current,checkedWindow;
         int pid,checkedPid;
         long retry;
         internal int Generation {get;private set;}
-        internal HostWindow():this(IsClient,FindSingle){}
+        internal HostWindow():this(IsClient,()=>FindSingle(false)){findForClick=()=>FindSingle(true);}
         internal HostWindow(Func<int,bool> accepts,Func<IntPtr> discover){
-            isClient=accepts;find=discover;
+            isClient=accepts;find=findForClick=discover;
         }
         static bool IsClient(int process){
             try{
@@ -40,26 +43,42 @@ namespace CodexMonitor {
             var owner=GetWindow(h,4); // GW_OWNER, ignore invisible taskbar proxies.
             return owner!=IntPtr.Zero && IsWindowVisible(owner);
         }
-        static IntPtr FindSingle(){
-            // A collector may start while the user is in a different application.
-            // Never guess among multiple independent desktop clients.
+        static IntPtr FindSingle(bool includeMinimized){
+            // Multiple desktop windows may belong to a single Electron process.
+            var clients=new HashSet<int>();
+            foreach(string name in new[]{"ChatGPT","Codex"})
+                foreach(var proc in Process.GetProcessesByName(name))using(proc)clients.Add(proc.Id);
+            if(clients.Count==0)return IntPtr.Zero;
             IntPtr candidate=IntPtr.Zero;bool ambiguous=false;
-            foreach(string name in new[]{"ChatGPT","Codex"}){
-                foreach(var proc in Process.GetProcessesByName(name))using(proc){
-                    try{
-                        var h=proc.MainWindowHandle;
-                        if(h==IntPtr.Zero || !Displayable(h) || HasVisibleOwner(h))continue;
-                        if(candidate!=IntPtr.Zero && h!=candidate)ambiguous=true;
-                        candidate=h;
-                    }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
-                }
-            }
+            EnumWindows((h,state)=>{
+                int id;
+                GetWindowThreadProcessId(h,out id);
+                if(!clients.Contains(id)||!IsWindowVisible(h)||HasVisibleOwner(h)||Cloaked(h))return true;
+                Rect rc;
+                if(IsIconic(h)){if(!includeMinimized)return true;}
+                else if(!GetClientRect(h,out rc)||rc.Right<320||rc.Bottom<250)return true;
+                if(candidate!=IntPtr.Zero){ambiguous=true;return false;}
+                candidate=h;
+                return true;
+            },IntPtr.Zero);
             return ambiguous?IntPtr.Zero:candidate;
         }
-        internal static bool Displayable(IntPtr h){
-            if(h==IntPtr.Zero || !IsWindowVisible(h) || IsIconic(h))return false;
+        static bool Cloaked(IntPtr h){
             int cloaked;
-            return DwmGetWindowAttribute(h,14,out cloaked,sizeof(int))!=0 || cloaked==0;
+            return DwmGetWindowAttribute(h,14,out cloaked,sizeof(int))==0 && cloaked!=0;
+        }
+        internal static bool Displayable(IntPtr h){
+            return h!=IntPtr.Zero && IsWindowVisible(h) && !IsIconic(h) && !Cloaked(h);
+        }
+        internal IntPtr PanelTarget(IntPtr foreground,float scale,long now){
+            // The tray and the pet can receive a click while Codex is in the
+            // background. Prefer the same client that owns the inline meter.
+            var h=Select(foreground,scale,now);
+            if(h==IntPtr.Zero || !IsWindowVisible(h) || Cloaked(h))h=findForClick();
+            int id;
+            if(h==IntPtr.Zero || GetWindowThreadProcessId(h,out id)==0 || !isClient(id)
+                || (h==current && id!=pid) || HasVisibleOwner(h))return IntPtr.Zero;
+            return h;
         }
         internal static bool Bounds(IntPtr h,out Rectangle area){
             area=Rectangle.Empty;

@@ -14,4 +14,4 @@ $cli = (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Ob
 if ($LASTEXITCODE -ne 0) { throw 'Could not register the local marketplace.' }
 & $cli plugin add codex-monitor@codex-monitor-local --json
 if ($LASTEXITCODE -ne 0) { throw 'The plugin could not be installed.' }
-Write-Host 'Installed Codex Monitor. Open a new Codex chat and ask to show the quota widget.'
+Write-Host 'Installed Codex Monitor. It starts automatically when Codex connects to the plugin.'
